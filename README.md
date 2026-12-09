@@ -81,7 +81,7 @@ Also:
 
 `scripts/monetization.gd` holds stub hooks:
 
-- **Rewarded ads** ("Watch an Ad" for gems, a 2x boost, or doubled offline earnings) show a simulated ad popup and then give the reward.
+- **Rewarded ads** ("Watch an Ad" for gems, a 2x boost, or tripled offline earnings after 30+ minutes away) show a simulated ad popup and then give the reward.
 - **Gem packs** and **Remove Ads** buttons show a "store not connected" message.
 
 To make them real, install an iOS ads plugin (such as an AdMob plugin for Godot 4) and a StoreKit plugin, then replace the bodies of `show_rewarded_ad()` and `purchase()`. The comments in that file explain each step.
@@ -203,6 +203,7 @@ All the numbers are at the top of `scripts/game.gd`:
 - `MASTERY_COST_SECS`, `MASTERY_STEP`, `MASTERY_GROWTH`: Mastery prices and power. The first level costs this many seconds of one plot's income.
 - `SEED_DIVISOR`, `SEED_BONUS`: lifetime coins per Golden Seed (cube root) and income per seed
 - `PERKS`: Seed Vault perks (cost in seeds, cost growth, max level)
+- `OFFLINE_AD_MULT`, `OFFLINE_AD_MIN_SECS`: the "welcome back" ad's multiplier (3x) and how long players must be away before it's offered (30 minutes)
 - `GOALS`: goal targets, gem rewards and permanent income bonuses
 - `DAILY_REWARDS`: the 7-day login cycle (coins are seconds of current income)
 - `FESTIVAL_PERIOD`, `FESTIVAL_DURATION`, `FESTIVAL_VALUE`, `FESTIVAL_TIERS`, `FESTIVAL_PRIZES`: festival schedule, price bonus, prize targets (share of the most harvests possible) and prizes

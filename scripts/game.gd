@@ -30,6 +30,8 @@ const START_COINS := 10.0
 const START_GEMS := 20
 const UNWATERED_SPEED := 0.25
 const BASE_OFFLINE_HOURS := 4.0
+const OFFLINE_AD_MULT := 3.0         # watching the "welcome back" ad triples offline earnings
+const OFFLINE_AD_MIN_SECS := 1800.0  # the ad is only offered after 30+ minutes away
 const AD_COOLDOWN := 180.0
 
 # --- Crop Mastery tuning

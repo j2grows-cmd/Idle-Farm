@@ -1293,10 +1293,11 @@ func _show_offline() -> void:
 		elif not Game.perk_maxed(Game.perk_def("long_nap")):
 			how = " The Long Nap perk in the Seed Vault adds more."
 		body += "\n\nOffline earnings stop after %s.%s" % [Game.fmt_time(Game.offline_cap_seconds()), how]
-	_modal("Welcome back!", body, [
-		["Collect", func() -> void: Audio.play("reward")],
-		["Watch Ad: Double It", _watch_offline_ad.bind(earned), C_PINK],
-	])
+	var buttons: Array = [["Collect", func() -> void: Audio.play("reward")]]
+	if secs >= Game.OFFLINE_AD_MIN_SECS:
+		var bonus := earned * (Game.OFFLINE_AD_MULT - 1.0)
+		buttons.append(["Watch Ad: Triple It (+%s)" % Game.fmt(bonus), _watch_offline_ad.bind(bonus), C_PINK])
+	_modal("Welcome back!", body, buttons)
 
 
 ## "42:10" style countdown for the festival chip.
@@ -1365,14 +1366,15 @@ func _claim_daily_popup() -> void:
 		show_toast("Daily reward: " + got)
 
 
-func _watch_offline_ad(earned: float) -> void:
-	Monetization.show_rewarded_ad("offline", _offline_reward.bind(earned))
+func _watch_offline_ad(bonus: float) -> void:
+	Monetization.show_rewarded_ad("offline", _offline_reward.bind(bonus))
 
 
-func _offline_reward(earned: float) -> void:
-	Game.add_coins(earned)
+## Pays the extra coins on top of what was already collected.
+func _offline_reward(bonus: float) -> void:
+	Game.add_coins(bonus)
 	Audio.play("reward")
-	show_toast("Doubled! +%s coins" % Game.fmt(earned))
+	show_toast("Tripled! +%s coins" % Game.fmt(bonus))
 
 
 func _on_ad_requested(_placement: String, on_reward: Callable) -> void:
