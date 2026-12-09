@@ -4,7 +4,7 @@ extends Node
 
 signal coins_changed
 signal state_changed
-signal harvested(tile: Vector2i, amount: float, crop_id: String, lucky: bool)
+signal harvested(tile: Vector2i, amount: float, crop_id: String, lucky: bool, manual: bool)
 signal planted(tile: Vector2i)
 signal toast(msg: String)
 
@@ -254,7 +254,7 @@ func tap_tile(p: Vector2i) -> String:
 	if t["c"] == "":
 		return "plant" if plant(p, selected_crop) else "fail"
 	if float(t["p"]) >= 1.0:
-		harvest(p)
+		harvest(p, true)
 		return "harvest"
 	if not t["w"]:
 		t["w"] = true
@@ -282,7 +282,7 @@ func plant(p: Vector2i, id: String, silent: bool = false) -> bool:
 	return true
 
 
-func harvest(p: Vector2i) -> void:
+func harvest(p: Vector2i, manual: bool = false) -> void:
 	var t := tile(p.x, p.y)
 	var id: String = t["c"]
 	if id == "":
@@ -296,7 +296,7 @@ func harvest(p: Vector2i) -> void:
 	t["p"] = 0.0
 	t["w"] = false
 	add_coins(amount)
-	harvested.emit(p, amount, id, lucky)
+	harvested.emit(p, amount, id, lucky, manual)
 	if has("replanter"):
 		plant(p, id, true)
 

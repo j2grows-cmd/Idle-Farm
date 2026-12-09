@@ -57,17 +57,21 @@ func _initialize() -> void:
 		"offline":
 			g.coins = 5000.0
 			g.pending_offline = {"secs": 3.0 * 3600.0 + 640.0, "earned": 48250.0}
-		"shop", "upgrades":
+		"shop", "upgrades", "settings":
 			g.coins = 2600.0
 			g.buy_upgrade("sprinkler")
 	change_scene_to_file("res://scenes/main.tscn")
 	for i in 40:
 		await process_frame
-	if scenario in ["shop", "upgrades"]:
+	if scenario in ["shop", "upgrades", "settings"]:
 		var hud = current_scene.get_child(2).get_child(0)
-		hud.open_tab(scenario)
+		hud.open_tab("shop" if scenario == "settings" else scenario)
 		for i in 20:
 			await process_frame
+		if scenario == "settings":
+			hud.sheet_scroll.scroll_vertical = 100000
+			for i in 10:
+				await process_frame
 	await RenderingServer.frame_post_draw
 	var img := root.get_texture().get_image()
 	img.save_png(out.path_join("shot_%s.png" % scenario))

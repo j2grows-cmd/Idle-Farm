@@ -13,10 +13,16 @@ boot_splash/bg_color=Color(0.725, 0.89, 0.949, 1)
 boot_splash/show_image=false
 config/icon="res://assets/icon_1024.png"
 
+[audio]
+
+general/ios/session_category=0
+general/ios/mix_with_others=true
+
 [autoload]
 
 Game="*res://scripts/game.gd"
 Monetization="*res://scripts/monetization.gd"
+Audio="*res://scripts/audio.gd"
 
 [display]
 

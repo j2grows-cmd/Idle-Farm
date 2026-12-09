@@ -178,15 +178,25 @@ func _tap(screen_pos: Vector2) -> void:
 	var n := Game.grid_size
 	if t.x >= 0 and t.y >= 0 and t.x < n and t.y < n:
 		var result := Game.tap_tile(t)
-		if result == "water":
-			pops[t] = 0.18
+		match result:
+			"plant":
+				Audio.play("plant")
+			"water":
+				pops[t] = 0.18
+				Audio.play("water", -2.0)
+			"fail":
+				Audio.play("error", -4.0, 1.0, 0.0, 250)
+			"growing":
+				pops[t] = 0.1
+				Audio.play("click", -8.0)
 		if result != "fail" and OS.has_feature("mobile"):
 			Input.vibrate_handheld(12 if result == "harvest" else 6)
 	elif n < Game.MAX_GRID and t.x >= 0 and t.y >= 0 and t.x <= n and t.y <= n:
+		Audio.play("open")
 		ghost_tapped.emit()
 
 
-func _on_harvested(p: Vector2i, amount: float, _crop_id: String, lucky: bool) -> void:
+func _on_harvested(p: Vector2i, amount: float, _crop_id: String, lucky: bool, _manual: bool) -> void:
 	pops[p] = 0.25
 	var text := ("Lucky! +" if lucky else "+") + Game.fmt(amount)
 	floaters.append({"pos": iso(p.x, p.y) + Vector2(0, -70), "text": text, "t": 0.0, "lucky": lucky})

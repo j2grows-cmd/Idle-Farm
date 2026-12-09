@@ -127,6 +127,21 @@ class Icon extends Control:
 			"dot":
 				draw_circle(c, r, Color("ef5f5f"))
 				draw_circle(c, r * 0.45, Color(1, 1, 1, 0.9))
+			"music":
+				var col := Color("8a7bd8")
+				draw_circle(c + Vector2(-r * 0.45, r * 0.55), r * 0.28, col)
+				draw_circle(c + Vector2(r * 0.5, r * 0.4), r * 0.28, col)
+				var w := maxf(2.0, r * 0.14)
+				draw_line(c + Vector2(-r * 0.2, r * 0.55), c + Vector2(-r * 0.2, -r * 0.65), col, w)
+				draw_line(c + Vector2(r * 0.75, r * 0.4), c + Vector2(r * 0.75, -r * 0.8), col, w)
+				_poly([c + Vector2(-r * 0.2, -r * 0.65), c + Vector2(r * 0.75, -r * 0.8), c + Vector2(r * 0.75, -r * 0.5),
+					c + Vector2(-r * 0.2, -r * 0.35)], col)
+			"speaker":
+				var col := Color("e2ad73")
+				_poly([c + Vector2(-r * 0.8, -r * 0.3), c + Vector2(-r * 0.35, -r * 0.3), c + Vector2(r * 0.15, -r * 0.8),
+					c + Vector2(r * 0.15, r * 0.8), c + Vector2(-r * 0.35, r * 0.3), c + Vector2(-r * 0.8, r * 0.3)], col)
+				draw_arc(c + Vector2(r * 0.1, 0), r * 0.45, -0.9, 0.9, 12, col, maxf(2.0, r * 0.12))
+				draw_arc(c + Vector2(r * 0.1, 0), r * 0.8, -0.9, 0.9, 16, col, maxf(2.0, r * 0.12))
 			"sun":
 				for i in 8:
 					var a := TAU * i / 8.0
@@ -368,7 +383,7 @@ func _build_seed_panel() -> Control:
 	actions.add_theme_constant_override("separation", 8)
 	var fill := _button("Fill\nEmpty", C_SKY, 17)
 	fill.custom_minimum_size = Vector2(88, 62)
-	fill.pressed.connect(func() -> void: Game.fill_empty())
+	fill.pressed.connect(func() -> void: Audio.play("plant" if Game.fill_empty() > 0 else "error"))
 	var swap := _button("Swap\nAll", C_PINK, 17)
 	swap.custom_minimum_size = Vector2(88, 62)
 	swap.pressed.connect(_on_swap_pressed.bind(swap))
@@ -439,7 +454,9 @@ func _build_sheet() -> void:
 	header.add_child(sheet_title)
 	var close := _button("Close", C_GREY, 20)
 	close.custom_minimum_size = Vector2(110, 54)
-	close.pressed.connect(close_sheet)
+	close.pressed.connect(func() -> void:
+		Audio.play("close")
+		close_sheet())
 	header.add_child(close)
 	vb.add_child(header)
 
@@ -538,15 +555,20 @@ func _short_time(s: float) -> String:
 func _on_seed_pressed(id: String) -> void:
 	if Game.unlocked.has(id):
 		Game.selected_crop = id
+		Audio.play("click")
 		_rebuild_seed_bar()
+	elif Game.unlock_crop(id):
+		Audio.play("unlock")
 	else:
-		Game.unlock_crop(id)
+		Audio.play("error")
 
 
 func _on_swap_pressed(btn: Button) -> void:
 	if _confirm("swap", btn, "Sure?"):
-		Game.swap_all()
+		Audio.play("plant" if Game.swap_all() > 0 else "error")
 		btn.text = "Swap\nAll"
+	else:
+		Audio.play("click")
 
 
 ## Two-tap confirmation for destructive buttons. Returns true on the second tap.
@@ -568,8 +590,10 @@ func _confirm(key: String, btn: Button, prompt: String) -> bool:
 
 func toggle_tab(tab: String) -> void:
 	if sheet.visible and current_tab == tab:
+		Audio.play("close")
 		close_sheet()
 	else:
+		Audio.play("open")
 		open_tab(tab)
 
 
@@ -665,6 +689,7 @@ func _build_upgrades() -> void:
 		var def: Dictionary = u
 		btn.pressed.connect(func() -> void:
 			if Game.buy_upgrade(uid):
+				Audio.play("unlock" if def["type"] == "once" else "coin")
 				_pop(btn))
 		var refresh := func() -> void:
 			var maxed := Game.upgrade_maxed(def)
@@ -690,7 +715,7 @@ func _build_land() -> void:
 	var r := _row("land", "Expand to %dx%d" % [n + 1, n + 1],
 		"Adds %d new plots. You can also tap the glowing outline next to your farm." % (2 * n + 1), C_EARTH)
 	var btn: Button = r["btn"]
-	btn.pressed.connect(func() -> void: Game.expand_land())
+	btn.pressed.connect(func() -> void: Audio.play("expand" if Game.expand_land() else "error"))
 	refreshers.append(func() -> void:
 		var cost := Game.expansion_cost()
 		_price(btn, cost)
@@ -721,7 +746,10 @@ func _build_rebirth() -> void:
 	btn.pressed.connect(func() -> void:
 		if Game.prestige_gain() > 0 and _confirm("rebirth", btn, "Confirm?"):
 			Game.do_prestige()
-			close_sheet())
+			Audio.play("rebirth")
+			close_sheet()
+		else:
+			Audio.play("click"))
 	refreshers.append(func() -> void:
 		var gain := Game.prestige_gain()
 		bar.value = clampf(Game.run_earned / Game.PRESTIGE_MIN * 100.0, 0.0, 100.0)
@@ -741,14 +769,20 @@ func _build_shop() -> void:
 	b1.pressed.connect(func() -> void:
 		if Game.spend_gems(25):
 			Game.add_boost(15)
-			show_toast("2x Earnings active!"))
+			Audio.play("reward")
+			show_toast("2x Earnings active!")
+		else:
+			Audio.play("error"))
 
 	var r2 := _row("sun", "Instant Harvest", "Ripens every crop on your farm right now.", C_SKY)
 	var b2: Button = r2["btn"]
 	_price(b2, 10, true)
 	b2.pressed.connect(func() -> void:
 		if Game.spend_gems(10):
-			Game.instant_grow())
+			Game.instant_grow()
+			Audio.play("reward")
+		else:
+			Audio.play("error"))
 
 	var r3 := _row("coin", "Sack of Coins", "", C_SKY)
 	var b3: Button = r3["btn"]
@@ -758,7 +792,10 @@ func _build_shop() -> void:
 		var amount := _sack_amount()
 		if Game.spend_gems(15):
 			Game.add_coins(amount, false)
-			show_toast("+%s coins!" % Game.fmt(amount)))
+			Audio.play("reward")
+			show_toast("+%s coins!" % Game.fmt(amount))
+		else:
+			Audio.play("error"))
 	refreshers.append(func() -> void:
 		d3.text = "Get %s coins instantly (about 10 minutes of farming)." % Game.fmt(_sack_amount()))
 
@@ -783,18 +820,44 @@ func _build_shop() -> void:
 		var b: Button = r["btn"]
 		b.text = p["price"]
 		var pid: String = p["id"]
-		b.pressed.connect(func() -> void: Monetization.purchase(pid))
+		b.pressed.connect(func() -> void:
+			Audio.play("click")
+			Monetization.purchase(pid))
 
 	_section("Settings")
+	var rm := _row("music", "Music", "Cozy background tunes.", C_GREEN)
+	var bm: Button = rm["btn"]
+	bm.pressed.connect(func() -> void:
+		Audio.set_music_enabled(not Audio.music_enabled)
+		Audio.play("click"))
+	var rs := _row("speaker", "Sound Effects", "Taps, harvests and coins.", C_GREEN)
+	var bs: Button = rs["btn"]
+	bs.pressed.connect(func() -> void:
+		Audio.set_sfx_enabled(not Audio.sfx_enabled)
+		Audio.play("click"))
+	refreshers.append(func() -> void:
+		_toggle_look(bm, Audio.music_enabled)
+		_toggle_look(bs, Audio.sfx_enabled))
 	var r6 := _row("", "Reset Progress", "Erase this farm and start again from a 3x3 plot.", C_RED)
 	var b6: Button = r6["btn"]
 	b6.text = "Reset"
 	b6.pressed.connect(func() -> void:
 		if _confirm("reset", b6, "Sure?"):
 			Game.reset_progress()
-			close_sheet())
+			Audio.play("close")
+			close_sheet()
+		else:
+			Audio.play("click"))
 	var stats := _label("Lifetime coins earned: %s" % Game.fmt(Game.total_earned), 16, C_SUB)
 	sheet_list.add_child(stats)
+
+
+func _toggle_look(btn: Button, on: bool) -> void:
+	if btn.get_meta("on", null) == on:
+		return
+	btn.set_meta("on", on)
+	btn.text = "On" if on else "Off"
+	_style_button(btn, C_GREEN if on else C_GREY, 21)
 
 
 func _watch_ad(kind: String) -> void:
@@ -803,6 +866,7 @@ func _watch_ad(kind: String) -> void:
 
 func _ad_reward(kind: String) -> void:
 	Game.ad_cooldown_until = Game.now() + Game.AD_COOLDOWN
+	Audio.play("reward")
 	if kind == "gems":
 		Game.grant_gems(5)
 		show_toast("+5 gems!")
@@ -853,6 +917,7 @@ func _modal(title: String, body: String, buttons: Array) -> Control:
 		btn.custom_minimum_size = Vector2(0, 72)
 		var cb: Callable = spec[1]
 		btn.pressed.connect(func() -> void:
+			Audio.play("click", -4.0)
 			root.queue_free()
 			if cb.is_valid():
 				cb.call())
@@ -878,7 +943,7 @@ func _show_offline() -> void:
 	if secs > Game.offline_cap_seconds():
 		body += "\n\nOffline earnings stop after %s. Upgrade the Storage Silo to keep earning longer." % Game.fmt_time(Game.offline_cap_seconds())
 	_modal("Welcome back!", body, [
-		["Collect", Callable()],
+		["Collect", func() -> void: Audio.play("reward")],
 		["Watch Ad: Double It", _watch_offline_ad.bind(earned), C_PINK],
 	])
 
@@ -889,6 +954,7 @@ func _watch_offline_ad(earned: float) -> void:
 
 func _offline_reward(earned: float) -> void:
 	Game.add_coins(earned)
+	Audio.play("reward")
 	show_toast("Doubled! +%s coins" % Game.fmt(earned))
 
 

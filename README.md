@@ -4,7 +4,7 @@ A cozy idle farming game with isometric art, made in **Godot 4.3** for iPhone an
 
 You start with a 3x3 patch of soil and a handful of coins. Plant wheat, water it, harvest it, and grow into a 10x10 farm that waters, harvests and replants itself while you're away.
 
-All art is drawn in code, so the project has no image or sound assets to manage apart from the app icon.
+All art is drawn in code, and every sound and the music were synthesized by a script in this repo (`tools/make_audio.py`), so there are no third-party assets or licenses to worry about.
 
 ## How to play
 
@@ -28,6 +28,14 @@ All art is drawn in code, so the project has no image or sound assets to manage 
 - **Rebirth**: after earning 1M coins in a run, sell the farm for Golden Seeds. Each seed adds +10% to all income permanently. You keep gems and Golden Seeds.
 - **Gems** (premium currency, 20 to start): 2x earnings boost, instant harvest, sack of coins.
 
+### Sound and music
+
+- **Background music**: a gentle 42-second looping tune (marimba melody, kalimba arpeggios, warm pad, soft bass and shaker) that fades in at launch.
+- **Sound effects** for planting, watering, harvesting, lucky double harvests, buying upgrades, unlocking crops, expanding land, rebirth, rewards, menus and errors.
+- Harvesting several crops quickly makes each harvest sound a little higher in pitch. Automatic harvests play quietly and are rate-limited, so a big automated farm doesn't get noisy.
+- **Music** and **Sound Effects** on/off switches are in **Shop > Settings**. They're saved separately from your farm, so resetting progress keeps them.
+- The iOS audio session is set to *Ambient* in `project.godot`, so the game respects the silent switch and the player's own music can keep playing.
+
 ### Placeholder monetization
 
 `scripts/monetization.gd` holds stub hooks:
@@ -46,12 +54,16 @@ scenes/main.tscn       Entry scene
 scripts/
   game.gd              Autoload "Game": economy, automation, offline, prestige, save/load
   monetization.gd      Autoload "Monetization": placeholder ads and IAP
+  audio.gd             Autoload "Audio": sound effects, music, mute settings
   main.gd              Builds the sky, farm and HUD
   farm_view.gd         Isometric renderer, camera, tap, pan and pinch input
   crop_art.gd          Code-drawn crops, used by the farm and the UI
   hud.gd               All UI: currency bar, seed bar, tabs, shop, popups, toasts
   sky.gd               Sky gradient and drifting clouds
 assets/icon_1024.png   App icon
+assets/audio/sfx/      Sound effects (.wav)
+assets/audio/music/    Background music loop (.ogg)
+tools/make_audio.py    Synthesizes all the audio (Python + numpy + ffmpeg)
 tests/smoke_test.gd    Headless logic test
 tests/screenshot.gd    Renders screenshots of sample game states
 ```
@@ -82,6 +94,16 @@ You need a Mac with Xcode and an Apple Developer account.
 4. Open the `.xcodeproj` in Xcode, choose your signing team, plug in your iPhone and press **Run**.
 
 The game handles the notch and home indicator through the display safe area, and stays in portrait orientation.
+
+## Changing the sounds
+
+To use your own audio, replace any file in `assets/audio/` and keep its name. Godot re-imports it automatically.
+
+To tweak the generated sounds, edit `tools/make_audio.py` (each effect is one small function, and the music's chords and melody are tables near the bottom), then run:
+
+```bash
+python3 tools/make_audio.py
+```
 
 ## Tuning the balance
 

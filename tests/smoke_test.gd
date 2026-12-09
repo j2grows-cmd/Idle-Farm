@@ -79,6 +79,16 @@ func _initialize() -> void:
 
 	check(g.fmt(1234.0) == "1.23K" and g.fmt(5.6e9) == "5.60B", "number formatting")
 
+	# audio
+	var au = root.get_node("Audio")
+	check(au.SFX.size() == 13, "13 sound effects loaded")
+	var was: bool = au.sfx_enabled
+	au.set_sfx_enabled(false)
+	check(AudioServer.is_bus_mute(AudioServer.get_bus_index("SFX")), "sound effects can be muted")
+	au.set_sfx_enabled(was)
+	au.play("harvest")
+	check(AudioServer.is_bus_mute(AudioServer.get_bus_index("SFX")) != was, "sound effects restore their setting")
+
 	g.reset_progress()
 	print("FAILURES: %d" % failures)
 	quit(1 if failures > 0 else 0)
