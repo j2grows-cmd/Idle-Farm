@@ -60,6 +60,14 @@ func _initialize() -> void:
 	check(earned > 0.0 and g.coins > c0, "automated farm earns offline (%s)" % g.fmt(earned))
 	var capped: float = g.apply_offline(1e7)
 	check(capped <= g.automated_rate() * g.offline_cap_seconds() * 1.2 + 1.0, "offline earnings are capped")
+	check(g.offline_cap_seconds() == 4.0 * 3600.0, "offline cap starts at 4 hours")
+	var silo_lv: int = g.lvl("silo")
+	var nap_lv: int = g.perk("long_nap")
+	g.levels["silo"] = 4
+	g.perks["long_nap"] = 3
+	check(g.offline_cap_seconds() == 24.0 * 3600.0 and g.upgrade_maxed(g.upgrade_def("silo")) and g.perk_maxed(g.perk_def("long_nap")), "Silo + Long Nap max out at 24 hours")
+	g.levels["silo"] = silo_lv
+	g.perks["long_nap"] = nap_lv
 
 	# save / load round trip
 	g.save_game()

@@ -43,7 +43,7 @@ The game is built in layers, so there's always a next thing to buy, and the farm
    | Seed Drill | Start every run with the Auto-Replanter |
    | Green Thumb | +25% growth speed per level (no level cap) |
    | Surveyor | Start with a bigger farm |
-   | Long Nap | +4h offline earnings per level |
+   | Long Nap | +4h offline earnings per level (3 levels, up to 24h) |
    | Nest Egg | Start with 10x more coins per level |
    | Seed Catalog | Keep your unlocked crops |
    | Farm Manager | Buys Crop Mastery for you, so the farm levels itself |
@@ -62,7 +62,7 @@ The game is built in layers, so there's always a next thing to buy, and the farm
 
 Also:
 
-- **Offline earnings**: an automated farm keeps earning while the app is closed. The base limit is 2 hours, and the Silo and Long Nap raise it. You see a "Welcome back" popup when you return.
+- **Offline earnings**: an automated farm keeps earning while the app is closed. The limit starts at 4 hours. The Storage Silo raises it to 12 hours (4 levels, affordable during the first run), and the Long Nap perk raises it to 24 hours. You see a "Welcome back" popup when you return.
 - **Gems** (premium currency, 20 to start, also earned from goals, daily rewards and festivals): 2x earnings boost, instant harvest, sack of coins.
 - **Pacing** (from the balance simulator, playing continuously):
    - Sprinkler at about 7 minutes, Harvest Bot at about 1 hour, Auto-Replanter at about 1.5 hours.

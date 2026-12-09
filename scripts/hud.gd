@@ -1287,7 +1287,12 @@ func _show_offline() -> void:
 		return
 	var body := "You were away for %s.\nYour farm earned %s coins." % [Game.fmt_time(secs), Game.fmt(earned)]
 	if secs > Game.offline_cap_seconds():
-		body += "\n\nOffline earnings stop after %s. Upgrade the Storage Silo to keep earning longer." % Game.fmt_time(Game.offline_cap_seconds())
+		var how := ""
+		if not Game.upgrade_maxed(Game.upgrade_def("silo")):
+			how = " Upgrade the Storage Silo to keep earning longer."
+		elif not Game.perk_maxed(Game.perk_def("long_nap")):
+			how = " The Long Nap perk in the Seed Vault adds more."
+		body += "\n\nOffline earnings stop after %s.%s" % [Game.fmt_time(Game.offline_cap_seconds()), how]
 	_modal("Welcome back!", body, [
 		["Collect", func() -> void: Audio.play("reward")],
 		["Watch Ad: Double It", _watch_offline_ad.bind(earned), C_PINK],

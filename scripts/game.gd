@@ -29,7 +29,7 @@ const MAX_GRID := 10
 const START_COINS := 10.0
 const START_GEMS := 20
 const UNWATERED_SPEED := 0.25
-const BASE_OFFLINE_HOURS := 2.0
+const BASE_OFFLINE_HOURS := 4.0
 const AD_COOLDOWN := 180.0
 
 # --- Crop Mastery tuning
@@ -69,8 +69,8 @@ const UPGRADES := [
 		"desc": "+25% crop sell price per level."},
 	{"id": "lucky", "name": "Lucky Clover", "icon": "clover", "type": "level", "cost": 5000.0, "scale": 2.8, "max": 15,
 		"desc": "+4% chance per level to harvest double."},
-	{"id": "silo", "name": "Storage Silo", "icon": "silo", "type": "level", "cost": 1000.0, "scale": 3.0, "max": 11,
-		"desc": "+2 hours of offline earnings per level (base 2 hours)."},
+	{"id": "silo", "name": "Storage Silo", "icon": "silo", "type": "level", "cost": 1000.0, "scale": 3.0, "max": 4,
+		"desc": "+2 hours of offline earnings per level (base 4 hours, up to 12)."},
 ]
 
 # Clock-change protection. The game asks a web server for the real time (from the
@@ -123,8 +123,8 @@ const PERKS := [
 		"desc": "Keep your unlocked crops when you rebirth."},
 	{"id": "auto_mastery", "name": "Farm Manager", "icon": "bot", "cost": 25.0, "scale": 1.0, "max": 1,
 		"desc": "Automatically buys Crop Mastery for the crops on your farm."},
-	{"id": "long_nap", "name": "Long Nap", "icon": "silo", "cost": 3.0, "scale": 2.0, "max": 5,
-		"desc": "+4 hours of offline earnings per level."},
+	{"id": "long_nap", "name": "Long Nap", "icon": "silo", "cost": 3.0, "scale": 2.0, "max": 3,
+		"desc": "+4 hours of offline earnings per level (up to 24 hours)."},
 	{"id": "nest_egg", "name": "Nest Egg", "icon": "coin", "cost": 5.0, "scale": 3.0, "max": 6,
 		"desc": "Start each run with more coins (x10 per level)."},
 ]
@@ -339,7 +339,10 @@ func lucky_chance() -> float:
 
 
 func offline_cap_seconds() -> float:
-	return (BASE_OFFLINE_HOURS + 2.0 * lvl("silo") + 4.0 * perk("long_nap")) * 3600.0
+	# clamped, since older saves could have more levels than today's maximums
+	var silo := mini(lvl("silo"), int(upgrade_def("silo")["max"]))
+	var nap := mini(perk("long_nap"), int(perk_def("long_nap")["max"]))
+	return (BASE_OFFLINE_HOURS + 2.0 * silo + 4.0 * nap) * 3600.0
 
 
 func grow_time(id: String) -> float:
