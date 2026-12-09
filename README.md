@@ -1,0 +1,93 @@
+# Idle Acres
+
+A cozy idle farming game with isometric art, made in **Godot 4.3** for iPhone and iPad.
+
+You start with a 3x3 patch of soil and a handful of coins. Plant wheat, water it, harvest it, and grow into a 10x10 farm that waters, harvests and replants itself while you're away.
+
+All art is drawn in code, so the project has no image or sound assets to manage apart from the app icon.
+
+## How to play
+
+| Action | How |
+| --- | --- |
+| Plant | Tap empty soil to plant the selected seed |
+| Water | Tap a dry crop (shown by a blue droplet). Dry crops grow at 25% speed |
+| Harvest | Tap a ripe crop (shown by sparkles) |
+| Pick a seed | Tap a card in the seed bar. The next locked crop shows its unlock price |
+| Fill Empty / Swap All | Plant the selected seed on every empty plot, or replant the whole farm with it |
+| Move the camera | Drag to pan, pinch (or use the mouse wheel) to zoom |
+| Expand | Open **Land**, or tap the glowing outline at the edge of your farm |
+
+### Progression
+
+- **8 crops**: Wheat, Carrot, Corn, Tomato, Pumpkin, Strawberry, Sunflower, Golden Wheat. Each one takes longer to grow and earns more per second.
+- **Land**: grow from 3x3 up to 10x10 (7 expansions).
+- **Automation**: Sprinkler System (auto-water), Harvest Bot (auto-harvest), Auto-Replanter (auto-replant). Each one also shows up on the island.
+- **Levelled upgrades**: Fertilizer (+20% speed), Market Stall (+25% price), Lucky Clover (+4% double-harvest chance), Storage Silo (+2h offline cap).
+- **Offline earnings**: an automated farm keeps earning while the app is closed, up to 2 hours by default. You see a "Welcome back" popup when you return.
+- **Rebirth**: after earning 1M coins in a run, sell the farm for Golden Seeds. Each seed adds +10% to all income permanently. You keep gems and Golden Seeds.
+- **Gems** (premium currency, 20 to start): 2x earnings boost, instant harvest, sack of coins.
+
+### Placeholder monetization
+
+`scripts/monetization.gd` holds stub hooks:
+
+- **Rewarded ads** ("Watch an Ad" for gems, a 2x boost, or doubled offline earnings) show a simulated ad popup and then give the reward.
+- **Gem packs** and **Remove Ads** buttons show a "store not connected" message.
+
+To make them real, install an iOS ads plugin (such as an AdMob plugin for Godot 4) and a StoreKit plugin, then replace the bodies of `show_rewarded_ad()` and `purchase()`. The comments in that file explain each step.
+
+## Project layout
+
+```
+project.godot          Portrait 720x1280 base resolution, Mobile renderer
+export_presets.cfg     iOS export preset (exports an Xcode project)
+scenes/main.tscn       Entry scene
+scripts/
+  game.gd              Autoload "Game": economy, automation, offline, prestige, save/load
+  monetization.gd      Autoload "Monetization": placeholder ads and IAP
+  main.gd              Builds the sky, farm and HUD
+  farm_view.gd         Isometric renderer, camera, tap, pan and pinch input
+  crop_art.gd          Code-drawn crops, used by the farm and the UI
+  hud.gd               All UI: currency bar, seed bar, tabs, shop, popups, toasts
+  sky.gd               Sky gradient and drifting clouds
+assets/icon_1024.png   App icon
+tests/smoke_test.gd    Headless logic test
+tests/screenshot.gd    Renders screenshots of sample game states
+```
+
+Progress saves to `user://idle_acres_save.json` every 10 seconds and whenever the app goes to the background.
+
+## Running it
+
+1. Install [Godot 4.3](https://godotengine.org/download) (the standard build, not .NET).
+2. In the Project Manager, choose **Import** and select `project.godot`.
+3. Press **F5**. The desktop window uses a phone-sized portrait shape, and the mouse works like touch.
+
+Run the logic tests from the project folder:
+
+```bash
+godot --headless --path . -s tests/smoke_test.gd
+```
+
+## Building for iOS
+
+You need a Mac with Xcode and an Apple Developer account.
+
+1. In Godot: **Editor > Manage Export Templates > Download and Install**.
+2. **Project > Export > iOS**, then fill in:
+   - **App Store Team ID**: the 10-character ID from your Apple Developer account
+   - **Bundle Identifier**: replace `com.example.idleacres` with your own, such as `com.yourname.idleacres`
+3. Click **Export Project**. The preset exports an Xcode project (`export_project_only=true`) into `build/ios/`.
+4. Open the `.xcodeproj` in Xcode, choose your signing team, plug in your iPhone and press **Run**.
+
+The game handles the notch and home indicator through the display safe area, and stays in portrait orientation.
+
+## Tuning the balance
+
+All the numbers are at the top of `scripts/game.gd`:
+
+- `CROPS`: unlock price, seed cost, grow time (seconds) and sell value
+- `UPGRADES`: base cost, cost growth per level, and max level
+- `LAND_COSTS`: price of each farm expansion
+- `PRESTIGE_MIN`: coins needed in one run before Rebirth unlocks

@@ -1,0 +1,970 @@
+extends Control
+## All on-screen UI: currency bar, seed picker, tab sheets, popups and toasts.
+## Built in code so the whole layout lives in one readable place.
+
+const CropArt = preload("res://scripts/crop_art.gd")
+
+const C_BG := Color("fff7ec")
+const C_CARD := Color("ffffff")
+const C_LINE := Color("eadbc8")
+const C_TEXT := Color("5b4636")
+const C_SUB := Color("9a8574")
+const C_GREEN := Color("7cc46a")
+const C_EARTH := Color("e2ad73")
+const C_GOLD := Color("f2be3c")
+const C_PINK := Color("f29aa8")
+const C_SKY := Color("79c3e6")
+const C_GREY := Color("cdbfae")
+const C_RED := Color("e8786c")
+const NAV_H := 84.0
+
+var farm: Node2D
+
+var inset_top := 0.0
+var inset_bottom := 0.0
+var coin_lbl: Label
+var rate_lbl: Label
+var gem_lbl: Label
+var gs_lbl: Label
+var gs_box: Control
+var boost_chip: PanelContainer
+var boost_lbl: Label
+var seed_box: HBoxContainer
+var seed_cost_labels := {}
+var nav_buttons := {}
+var nav_dots := {}
+var sheet: PanelContainer
+var sheet_title: Label
+var sheet_list: VBoxContainer
+var sheet_scroll: ScrollContainer
+var current_tab := ""
+var refreshers: Array = []
+var toast_panel: PanelContainer
+var toast_lbl: Label
+var toast_queue: Array = []
+var toast_t := 0.0
+var refresh_t := 0.0
+var confirm_until := {}
+var coin_tex: Texture2D
+var gem_tex: Texture2D
+
+
+# ================================================================ small drawn icons
+
+class Icon extends Control:
+	const CA = preload("res://scripts/crop_art.gd")
+	var kind := "coin"
+
+	func _init(k: String = "coin", s: float = 36.0) -> void:
+		kind = k
+		custom_minimum_size = Vector2(s, s)
+		mouse_filter = Control.MOUSE_FILTER_IGNORE
+		size_flags_vertical = Control.SIZE_SHRINK_CENTER
+
+	func _poly(pts: Array, col: Color) -> void:
+		draw_colored_polygon(PackedVector2Array(pts), col)
+
+	func _draw() -> void:
+		var c := size * 0.5
+		var r := minf(size.x, size.y) * 0.45
+		match kind:
+			"coin":
+				draw_circle(c, r, Color("e5a233"))
+				draw_circle(c, r * 0.78, Color("f8cf55"))
+				draw_rect(Rect2(c - Vector2(r * 0.14, r * 0.42), Vector2(r * 0.28, r * 0.84)), Color("e5a233"))
+				draw_circle(c + Vector2(-r * 0.35, -r * 0.35), r * 0.14, Color(1, 1, 1, 0.7))
+			"gem":
+				_poly([c + Vector2(-r * 0.55, -r * 0.6), c + Vector2(r * 0.55, -r * 0.6), c + Vector2(r, -r * 0.15),
+					c + Vector2(0, r), c + Vector2(-r, -r * 0.15)], Color("6cc4ea"))
+				_poly([c + Vector2(-r * 0.55, -r * 0.6), c + Vector2(0, -r * 0.6), c + Vector2(-r * 0.3, -r * 0.15),
+					c + Vector2(-r, -r * 0.15)], Color("b9e9fa"))
+				_poly([c + Vector2(-r * 0.3, -r * 0.15), c + Vector2(r * 0.3, -r * 0.15), c + Vector2(0, r)], Color("93d8f2"))
+			"seed":
+				var pts := PackedVector2Array()
+				for i in 20:
+					var a := TAU * i / 20.0
+					var rr := r * (0.62 + 0.38 * maxf(0.0, -sin(a)))
+					pts.append(c + Vector2(cos(a) * r * 0.62, sin(a) * rr) + Vector2(0, r * 0.1))
+				draw_colored_polygon(pts, Color("f2b632"))
+				draw_circle(c + Vector2(-r * 0.2, -r * 0.1), r * 0.18, Color(1, 1, 1, 0.65))
+				draw_line(c + Vector2(0, -r * 0.6), c + Vector2(r * 0.35, -r * 0.95), Color("86cc6e"), maxf(2.0, r * 0.15))
+			"water":
+				_poly([c + Vector2(0, -r), c + Vector2(r * 0.62, r * 0.05), c + Vector2(-r * 0.62, r * 0.05)], Color("6cc4ea"))
+				draw_circle(c + Vector2(0, r * 0.3), r * 0.62, Color("6cc4ea"))
+				draw_circle(c + Vector2(-r * 0.22, r * 0.25), r * 0.18, Color(1, 1, 1, 0.7))
+			"bot":
+				draw_rect(Rect2(c + Vector2(-r * 0.7, -r * 0.1), Vector2(r * 1.4, r)), Color("f6c56b"))
+				draw_rect(Rect2(c + Vector2(-r * 0.55, -r * 0.85), Vector2(r * 1.1, r * 0.75)), Color("ffe1a0"))
+				draw_circle(c + Vector2(-r * 0.25, -r * 0.48), r * 0.12, C_TEXT_ICON)
+				draw_circle(c + Vector2(r * 0.25, -r * 0.48), r * 0.12, C_TEXT_ICON)
+				draw_circle(c + Vector2(0, -r), r * 0.13, Color("f27b7b"))
+			"cycle":
+				draw_arc(c, r * 0.7, -PI * 0.1, PI * 1.25, 24, Color("7cc46a"), r * 0.25)
+				_poly([c + Vector2(r * 0.95, -r * 0.05), c + Vector2(r * 0.45, -r * 0.05), c + Vector2(r * 0.7, -r * 0.55)], Color("7cc46a"))
+				draw_circle(c, r * 0.22, Color("f2b632"))
+			"bag":
+				draw_rect(Rect2(c + Vector2(-r * 0.6, -r * 0.45), Vector2(r * 1.2, r * 1.35)), Color("c9a27e"))
+				draw_rect(Rect2(c + Vector2(-r * 0.45, -r * 0.7), Vector2(r * 0.9, r * 0.3)), Color("b58c66"))
+				CA.leaf(self, c + Vector2(0, r * 0.4), Vector2(-0.6, -0.8), r * 0.7, r * 0.2, Color("7cc46a"))
+				CA.leaf(self, c + Vector2(0, r * 0.4), Vector2(0.6, -0.8), r * 0.7, r * 0.2, Color("62ad58"))
+			"clover":
+				for a in [-PI * 0.5, PI * 0.5 / 3.0, PI - PI * 0.5 / 3.0]:
+					draw_circle(c + Vector2(cos(a), sin(a)) * r * 0.42, r * 0.38, Color("7cc46a"))
+				draw_line(c, c + Vector2(r * 0.3, r * 0.95), Color("62ad58"), maxf(2.0, r * 0.14))
+			"silo":
+				draw_rect(Rect2(c + Vector2(-r * 0.5, -r * 0.3), Vector2(r, r * 1.25)), Color("e8786c"))
+				draw_circle(c + Vector2(0, -r * 0.3), r * 0.5, Color("d6d9dd"))
+				draw_rect(Rect2(c + Vector2(-r * 0.5, r * 0.1), Vector2(r, r * 0.1)), Color(1, 1, 1, 0.6))
+			"land":
+				_poly([c + Vector2(0, -r * 0.55), c + Vector2(r, 0), c + Vector2(0, r * 0.55), c + Vector2(-r, 0)], Color("aadc90"))
+				_poly([c + Vector2(0, -r * 0.3), c + Vector2(r * 0.55, 0), c + Vector2(0, r * 0.3), c + Vector2(-r * 0.55, 0)], Color("e0b98e"))
+			"tv":
+				draw_rect(Rect2(c + Vector2(-r, -r * 0.6), Vector2(r * 2, r * 1.3)), Color("c9b6ff"))
+				_poly([c + Vector2(-r * 0.25, -r * 0.3), c + Vector2(r * 0.4, 0.05 * r), c + Vector2(-r * 0.25, r * 0.4)], Color.WHITE)
+			"bolt":
+				_poly([c + Vector2(r * 0.2, -r), c + Vector2(-r * 0.55, r * 0.15), c + Vector2(-r * 0.05, r * 0.15),
+					c + Vector2(-r * 0.2, r), c + Vector2(r * 0.55, -r * 0.15), c + Vector2(r * 0.05, -r * 0.15)], Color("f2be3c"))
+			"dot":
+				draw_circle(c, r, Color("ef5f5f"))
+				draw_circle(c, r * 0.45, Color(1, 1, 1, 0.9))
+			"sun":
+				for i in 8:
+					var a := TAU * i / 8.0
+					draw_line(c + Vector2(cos(a), sin(a)) * r * 0.6, c + Vector2(cos(a), sin(a)) * r, Color("f2be3c"), maxf(2.0, r * 0.14))
+				draw_circle(c, r * 0.48, Color("ffd84d"))
+
+	const C_TEXT_ICON := Color("5b4636")
+
+
+class CropIcon extends Control:
+	const CA = preload("res://scripts/crop_art.gd")
+	var crop_id := "wheat"
+
+	func _init(id: String, s: Vector2) -> void:
+		crop_id = id
+		custom_minimum_size = s
+		mouse_filter = Control.MOUSE_FILTER_IGNORE
+		size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+
+	func _draw() -> void:
+		var c := Vector2(size.x * 0.5, size.y * 0.8)
+		var hw := size.x * 0.42
+		var hh := hw * 0.5
+		draw_colored_polygon(PackedVector2Array([c + Vector2(-hw, 0), c + Vector2(0, hh), c + Vector2(0, hh + 5),
+			c + Vector2(-hw, 5)]), Color("bd9069"))
+		draw_colored_polygon(PackedVector2Array([c + Vector2(0, hh), c + Vector2(hw, 0), c + Vector2(hw, 5),
+			c + Vector2(0, hh + 5)]), Color("a67a55"))
+		draw_colored_polygon(PackedVector2Array([c + Vector2(0, -hh), c + Vector2(hw, 0), c + Vector2(0, hh),
+			c + Vector2(-hw, 0)]), Color("e0b98e"))
+		CA.draw_crop(self, c, crop_id, 1.0, 0.0, size.x / 120.0)
+
+
+# ================================================================ setup
+
+func _ready() -> void:
+	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	mouse_filter = Control.MOUSE_FILTER_IGNORE
+	theme = _make_theme()
+	coin_tex = _make_tex("coin", 28)
+	gem_tex = _make_tex("gem", 28)
+	_compute_insets()
+	_build_layout()
+	_build_sheet()
+	_build_toast()
+	Game.state_changed.connect(_on_state_changed)
+	Game.toast.connect(show_toast)
+	Monetization.ad_requested.connect(_on_ad_requested)
+	_rebuild_seed_bar()
+	_refresh()
+	if not Game.pending_offline.is_empty():
+		_show_offline.call_deferred()
+
+
+func _compute_insets() -> void:
+	if not OS.has_feature("mobile"):
+		return
+	var safe := DisplayServer.get_display_safe_area()
+	var win := DisplayServer.window_get_size()
+	if win.y <= 0:
+		return
+	var k := get_viewport_rect().size.y / float(win.y)
+	inset_top = safe.position.y * k
+	inset_bottom = maxf(0.0, (win.y - safe.end.y) * k)
+
+
+func _sb(col: Color, radius: int = 18, edge: Color = Color.TRANSPARENT, pad: float = 12.0) -> StyleBoxFlat:
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = col
+	sb.set_corner_radius_all(radius)
+	sb.content_margin_left = pad
+	sb.content_margin_right = pad
+	sb.content_margin_top = pad * 0.6
+	sb.content_margin_bottom = pad * 0.6
+	if edge.a > 0.0:
+		sb.border_width_bottom = 5
+		sb.border_color = edge
+	sb.anti_aliasing = true
+	return sb
+
+
+func _make_theme() -> Theme:
+	var th := Theme.new()
+	th.default_font_size = 22
+	th.set_color("font_color", "Label", C_TEXT)
+	th.set_stylebox("panel", "PanelContainer", _sb(C_BG, 24, C_LINE, 16))
+	th.set_stylebox("focus", "Button", StyleBoxEmpty.new())
+	for state in ["font_color", "font_hover_color", "font_pressed_color", "font_focus_color", "font_hover_pressed_color"]:
+		th.set_color(state, "Button", Color.WHITE)
+	th.set_color("font_disabled_color", "Button", Color("a39382"))
+	th.set_constant("outline_size", "Button", 0)
+	th.set_constant("h_separation", "Button", 6)
+	var bg := _sb(Color("efe3d3"), 8)
+	bg.content_margin_top = 0
+	bg.content_margin_bottom = 0
+	th.set_stylebox("background", "ProgressBar", bg)
+	var fill := _sb(C_GOLD, 8)
+	fill.content_margin_top = 0
+	fill.content_margin_bottom = 0
+	th.set_stylebox("fill", "ProgressBar", fill)
+	th.set_color("font_color", "ProgressBar", C_TEXT)
+	return th
+
+
+func _style_button(b: Button, col: Color, font_size: int = 22) -> void:
+	b.add_theme_stylebox_override("normal", _sb(col, 18, col.darkened(0.2)))
+	b.add_theme_stylebox_override("hover", _sb(col.lightened(0.06), 18, col.darkened(0.2)))
+	var pressed := _sb(col.darkened(0.08), 18)
+	pressed.content_margin_top += 3
+	b.add_theme_stylebox_override("pressed", pressed)
+	b.add_theme_stylebox_override("hover_pressed", pressed)
+	b.add_theme_stylebox_override("disabled", _sb(Color("efe5d8"), 18, Color("e0d2c0")))
+	b.add_theme_font_size_override("font_size", font_size)
+	b.focus_mode = Control.FOCUS_NONE
+
+
+func _button(text: String, col: Color, font_size: int = 22) -> Button:
+	var b := Button.new()
+	b.text = text
+	_style_button(b, col, font_size)
+	return b
+
+
+func _label(text: String, font_size: int = 22, col: Color = C_TEXT) -> Label:
+	var l := Label.new()
+	l.text = text
+	l.add_theme_font_size_override("font_size", font_size)
+	l.add_theme_color_override("font_color", col)
+	l.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	return l
+
+
+func _make_tex(kind: String, s: int) -> Texture2D:
+	var img := Image.create(s, s, false, Image.FORMAT_RGBA8)
+	var c := Vector2(s, s) * 0.5
+	var r := s * 0.46
+	for y in s:
+		for x in s:
+			var p := Vector2(x + 0.5, y + 0.5) - c
+			var col := Color(0, 0, 0, 0)
+			if kind == "coin":
+				var d := p.length()
+				var a := clampf(r - d + 0.5, 0.0, 1.0)
+				col = Color("e5a233") if d > r * 0.74 else Color("f8cf55")
+				if absf(p.x) < r * 0.13 and absf(p.y) < r * 0.42:
+					col = Color("e5a233")
+				col.a = a
+			else:
+				var q := absf(p.x) / (r * 0.95) + absf(p.y + r * 0.1) / (r * 0.95)
+				var a := clampf((1.0 - q) * r, 0.0, 1.0)
+				col = Color("e9f9ff") if p.x < 0 else Color("2f86b3")
+				if q > 0.8:
+					col = Color.WHITE
+				col.a = a
+			img.set_pixel(x, y, col)
+	return ImageTexture.create_from_image(img)
+
+
+# ================================================================ layout
+
+func _build_layout() -> void:
+	var margin := MarginContainer.new()
+	margin.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	margin.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	margin.add_theme_constant_override("margin_left", 12)
+	margin.add_theme_constant_override("margin_right", 12)
+	margin.add_theme_constant_override("margin_top", int(inset_top) + 10)
+	margin.add_theme_constant_override("margin_bottom", int(inset_bottom) + 12)
+	add_child(margin)
+
+	var col := VBoxContainer.new()
+	col.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	col.add_theme_constant_override("separation", 8)
+	margin.add_child(col)
+
+	col.add_child(_build_top_bar())
+
+	boost_chip = PanelContainer.new()
+	boost_chip.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	boost_chip.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	boost_chip.add_theme_stylebox_override("panel", _sb(Color("fff1c7"), 16, Color("f2d27a"), 12))
+	var bh := HBoxContainer.new()
+	bh.add_child(Icon.new("bolt", 26))
+	boost_lbl = _label("", 20, Color("a8741a"))
+	bh.add_child(boost_lbl)
+	boost_chip.add_child(bh)
+	boost_chip.visible = false
+	col.add_child(boost_chip)
+
+	var spacer := Control.new()
+	spacer.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	spacer.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	col.add_child(spacer)
+
+	col.add_child(_build_seed_panel())
+	col.add_child(_build_nav())
+
+
+func _build_top_bar() -> Control:
+	var bar := PanelContainer.new()
+	bar.mouse_filter = Control.MOUSE_FILTER_STOP
+	bar.add_theme_stylebox_override("panel", _sb(Color(1, 1, 1, 0.93), 24, C_LINE, 16))
+	var hb := HBoxContainer.new()
+	hb.add_theme_constant_override("separation", 10)
+	bar.add_child(hb)
+
+	hb.add_child(Icon.new("coin", 46))
+	var vb := VBoxContainer.new()
+	vb.add_theme_constant_override("separation", -4)
+	vb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	coin_lbl = _label("0", 36, C_TEXT)
+	rate_lbl = _label("", 18, C_SUB)
+	vb.add_child(coin_lbl)
+	vb.add_child(rate_lbl)
+	hb.add_child(vb)
+
+	gs_box = HBoxContainer.new()
+	gs_box.add_child(Icon.new("seed", 32))
+	gs_lbl = _label("0", 24, Color("b07d14"))
+	gs_box.add_child(gs_lbl)
+	hb.add_child(gs_box)
+
+	var gb := HBoxContainer.new()
+	gb.add_child(Icon.new("gem", 32))
+	gem_lbl = _label("0", 24, Color("3d93bd"))
+	gb.add_child(gem_lbl)
+	hb.add_child(gb)
+	return bar
+
+
+func _build_seed_panel() -> Control:
+	var panel := PanelContainer.new()
+	panel.mouse_filter = Control.MOUSE_FILTER_STOP
+	panel.add_theme_stylebox_override("panel", _sb(Color(1, 1, 1, 0.93), 24, C_LINE, 10))
+	var hb := HBoxContainer.new()
+	hb.add_theme_constant_override("separation", 8)
+	panel.add_child(hb)
+
+	var actions := VBoxContainer.new()
+	actions.add_theme_constant_override("separation", 8)
+	var fill := _button("Fill\nEmpty", C_SKY, 17)
+	fill.custom_minimum_size = Vector2(88, 62)
+	fill.pressed.connect(func() -> void: Game.fill_empty())
+	var swap := _button("Swap\nAll", C_PINK, 17)
+	swap.custom_minimum_size = Vector2(88, 62)
+	swap.pressed.connect(_on_swap_pressed.bind(swap))
+	actions.add_child(fill)
+	actions.add_child(swap)
+	hb.add_child(actions)
+
+	var scroll := ScrollContainer.new()
+	scroll.custom_minimum_size = Vector2(0, 136)
+	scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_SHOW_NEVER
+	scroll.mouse_filter = Control.MOUSE_FILTER_PASS
+	seed_box = HBoxContainer.new()
+	seed_box.add_theme_constant_override("separation", 8)
+	seed_box.mouse_filter = Control.MOUSE_FILTER_PASS
+	scroll.add_child(seed_box)
+	hb.add_child(scroll)
+	return panel
+
+
+func _build_nav() -> Control:
+	var nav := HBoxContainer.new()
+	nav.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	nav.add_theme_constant_override("separation", 8)
+	var tabs := [["upgrades", "Upgrades", C_GREEN], ["land", "Land", C_EARTH], ["rebirth", "Rebirth", C_GOLD], ["shop", "Shop", C_PINK]]
+	for t in tabs:
+		var id: String = t[0]
+		var b := _button(t[1], t[2], 22)
+		b.custom_minimum_size = Vector2(0, NAV_H)
+		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		b.pressed.connect(func() -> void: toggle_tab(id))
+		var dot := Icon.new("dot", 22)
+		dot.set_anchors_preset(Control.PRESET_TOP_RIGHT)
+		dot.offset_left = -30
+		dot.offset_right = -8
+		dot.offset_top = 6
+		dot.offset_bottom = 28
+		dot.visible = false
+		b.add_child(dot)
+		nav.add_child(b)
+		nav_buttons[id] = b
+		nav_dots[id] = dot
+	return nav
+
+
+func _build_sheet() -> void:
+	sheet = PanelContainer.new()
+	sheet.mouse_filter = Control.MOUSE_FILTER_STOP
+	sheet.add_theme_stylebox_override("panel", _sb(C_BG, 28, C_LINE, 18))
+	sheet.anchor_left = 0.0
+	sheet.anchor_right = 1.0
+	sheet.anchor_top = 0.3
+	sheet.anchor_bottom = 1.0
+	sheet.offset_left = 12
+	sheet.offset_right = -12
+	sheet.offset_top = 0
+	sheet.offset_bottom = -(inset_bottom + 12.0 + NAV_H + 8.0)
+	sheet.visible = false
+	add_child(sheet)
+
+	var vb := VBoxContainer.new()
+	vb.add_theme_constant_override("separation", 12)
+	sheet.add_child(vb)
+	var header := HBoxContainer.new()
+	sheet_title = _label("", 32, C_TEXT)
+	sheet_title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	header.add_child(sheet_title)
+	var close := _button("Close", C_GREY, 20)
+	close.custom_minimum_size = Vector2(110, 54)
+	close.pressed.connect(close_sheet)
+	header.add_child(close)
+	vb.add_child(header)
+
+	sheet_scroll = ScrollContainer.new()
+	sheet_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	sheet_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	sheet_scroll.mouse_filter = Control.MOUSE_FILTER_PASS
+	sheet_list = VBoxContainer.new()
+	sheet_list.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	sheet_list.add_theme_constant_override("separation", 10)
+	sheet_list.mouse_filter = Control.MOUSE_FILTER_PASS
+	sheet_scroll.add_child(sheet_list)
+	vb.add_child(sheet_scroll)
+
+
+func _build_toast() -> void:
+	var holder := CenterContainer.new()
+	holder.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	holder.set_anchors_and_offsets_preset(Control.PRESET_TOP_WIDE)
+	holder.offset_top = inset_top + 132.0
+	add_child(holder)
+	toast_panel = PanelContainer.new()
+	toast_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	toast_panel.add_theme_stylebox_override("panel", _sb(Color(0.36, 0.27, 0.21, 0.88), 20, Color.TRANSPARENT, 18))
+	toast_lbl = _label("", 21, Color.WHITE)
+	toast_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	toast_panel.add_child(toast_lbl)
+	toast_panel.visible = false
+	holder.add_child(toast_panel)
+
+
+# ================================================================ seed bar
+
+func _rebuild_seed_bar() -> void:
+	for ch in seed_box.get_children():
+		ch.queue_free()
+	seed_cost_labels.clear()
+	var shown_locked := false
+	for c in Game.CROPS:
+		var id: String = c["id"]
+		var is_unlocked := Game.unlocked.has(id)
+		if not is_unlocked:
+			if shown_locked:
+				break
+			shown_locked = true
+		seed_box.add_child(_seed_card(c, is_unlocked))
+
+
+func _seed_card(c: Dictionary, is_unlocked: bool) -> Button:
+	var id: String = c["id"]
+	var selected := is_unlocked and Game.selected_crop == id
+	var btn := Button.new()
+	btn.custom_minimum_size = Vector2(118, 132)
+	btn.mouse_filter = Control.MOUSE_FILTER_PASS
+	btn.focus_mode = Control.FOCUS_NONE
+	var sb := _sb(Color("f1fbe9") if selected else Color("fbf5ec"), 18)
+	sb.set_border_width_all(4 if selected else 2)
+	sb.border_color = C_GREEN if selected else C_LINE
+	for st in ["normal", "hover", "pressed", "hover_pressed", "disabled"]:
+		btn.add_theme_stylebox_override(st, sb)
+
+	var vb := VBoxContainer.new()
+	vb.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	vb.add_theme_constant_override("separation", 0)
+	vb.alignment = BoxContainer.ALIGNMENT_CENTER
+	btn.add_child(vb)
+	vb.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT, Control.PRESET_MODE_MINSIZE, 4)
+
+	var icon := CropIcon.new(id, Vector2(96, 66))
+	if not is_unlocked:
+		icon.modulate = Color(0.4, 0.4, 0.4, 0.5)
+	vb.add_child(icon)
+	var name_lbl := _label(c["name"], 17, C_TEXT)
+	name_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	vb.add_child(name_lbl)
+	var info: String
+	if is_unlocked:
+		info = "%s  ·  %ss" % [Game.fmt(c["seed"]), _short_time(Game.grow_time(id))]
+	else:
+		info = "Unlock " + Game.fmt(c["unlock"])
+	var cost_lbl := _label(info, 15, C_SUB)
+	cost_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	vb.add_child(cost_lbl)
+	if not is_unlocked:
+		seed_cost_labels[id] = cost_lbl
+	btn.pressed.connect(_on_seed_pressed.bind(id))
+	return btn
+
+
+func _short_time(s: float) -> String:
+	if s >= 10.0:
+		return str(int(round(s)))
+	return "%.1f" % s
+
+
+func _on_seed_pressed(id: String) -> void:
+	if Game.unlocked.has(id):
+		Game.selected_crop = id
+		_rebuild_seed_bar()
+	else:
+		Game.unlock_crop(id)
+
+
+func _on_swap_pressed(btn: Button) -> void:
+	if _confirm("swap", btn, "Sure?"):
+		Game.swap_all()
+		btn.text = "Swap\nAll"
+
+
+## Two-tap confirmation for destructive buttons. Returns true on the second tap.
+func _confirm(key: String, btn: Button, prompt: String) -> bool:
+	var t := Time.get_ticks_msec()
+	if confirm_until.get(key, 0) > t:
+		confirm_until.erase(key)
+		return true
+	confirm_until[key] = t + 2500
+	var original := btn.text
+	btn.text = prompt
+	get_tree().create_timer(2.5).timeout.connect(func() -> void:
+		if is_instance_valid(btn) and btn.text == prompt:
+			btn.text = original)
+	return false
+
+
+# ================================================================ sheets
+
+func toggle_tab(tab: String) -> void:
+	if sheet.visible and current_tab == tab:
+		close_sheet()
+	else:
+		open_tab(tab)
+
+
+func open_tab(tab: String) -> void:
+	current_tab = tab
+	sheet.visible = true
+	_rebuild_sheet()
+	sheet_scroll.scroll_vertical = 0
+
+
+func close_sheet() -> void:
+	sheet.visible = false
+	current_tab = ""
+	refreshers.clear()
+
+
+func _rebuild_sheet() -> void:
+	for ch in sheet_list.get_children():
+		ch.queue_free()
+	refreshers.clear()
+	match current_tab:
+		"upgrades":
+			sheet_title.text = "Upgrades"
+			_build_upgrades()
+		"land":
+			sheet_title.text = "Land"
+			_build_land()
+		"rebirth":
+			sheet_title.text = "Rebirth"
+			_build_rebirth()
+		"shop":
+			sheet_title.text = "Shop"
+			_build_shop()
+	_refresh()
+
+
+func _row(icon_kind: String, title: String, desc: String, btn_color: Color = C_GREEN) -> Dictionary:
+	var panel := PanelContainer.new()
+	panel.mouse_filter = Control.MOUSE_FILTER_PASS
+	panel.add_theme_stylebox_override("panel", _sb(C_CARD, 20, C_LINE, 14))
+	var hb := HBoxContainer.new()
+	hb.add_theme_constant_override("separation", 12)
+	panel.add_child(hb)
+	if icon_kind != "":
+		hb.add_child(Icon.new(icon_kind, 54))
+	var vb := VBoxContainer.new()
+	vb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	vb.add_theme_constant_override("separation", 2)
+	var t := _label(title, 22, C_TEXT)
+	var d := _label(desc, 16, C_SUB)
+	d.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	vb.add_child(t)
+	vb.add_child(d)
+	hb.add_child(vb)
+	var btn := _button("", btn_color, 21)
+	btn.custom_minimum_size = Vector2(150, 64)
+	btn.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	btn.mouse_filter = Control.MOUSE_FILTER_PASS
+	hb.add_child(btn)
+	sheet_list.add_child(panel)
+	return {"panel": panel, "title": t, "desc": d, "btn": btn}
+
+
+func _section(text: String) -> void:
+	var l := _label(text, 19, C_SUB)
+	sheet_list.add_child(l)
+
+
+func _info_card(lines: Array) -> void:
+	var panel := PanelContainer.new()
+	panel.mouse_filter = Control.MOUSE_FILTER_PASS
+	panel.add_theme_stylebox_override("panel", _sb(Color("fff1c7"), 20, Color("f2d27a"), 16))
+	var vb := VBoxContainer.new()
+	panel.add_child(vb)
+	for line in lines:
+		var l := _label(line[0], line[1], line[2] if line.size() > 2 else C_TEXT)
+		l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		vb.add_child(l)
+	sheet_list.add_child(panel)
+
+
+func _price(btn: Button, amount: float, gems: bool = false) -> void:
+	btn.icon = gem_tex if gems else coin_tex
+	btn.text = str(int(amount)) if gems else Game.fmt(amount)
+
+
+func _build_upgrades() -> void:
+	for u in Game.UPGRADES:
+		var r := _row(u["icon"], u["name"], u["desc"])
+		var btn: Button = r["btn"]
+		var title: Label = r["title"]
+		var uid: String = u["id"]
+		var def: Dictionary = u
+		btn.pressed.connect(func() -> void:
+			if Game.buy_upgrade(uid):
+				_pop(btn))
+		var refresh := func() -> void:
+			var maxed := Game.upgrade_maxed(def)
+			if def["type"] == "level":
+				title.text = "%s  Lv %d" % [def["name"], Game.lvl(uid)]
+			if maxed:
+				btn.icon = null
+				btn.text = "Owned" if def["type"] == "once" else "Max"
+				btn.disabled = true
+			else:
+				var cost := Game.upgrade_cost(def)
+				_price(btn, cost)
+				btn.disabled = Game.coins < cost
+		refreshers.append(refresh)
+
+
+func _build_land() -> void:
+	var n := Game.grid_size
+	_info_card([["Your farm is %dx%d" % [n, n], 26], ["%d plots of soil" % (n * n), 18, C_SUB]])
+	if n >= Game.MAX_GRID:
+		_info_card([["Maximum size reached!", 22], ["Rebirth to earn Golden Seeds and grow an even richer empire.", 17, C_SUB]])
+		return
+	var r := _row("land", "Expand to %dx%d" % [n + 1, n + 1],
+		"Adds %d new plots. You can also tap the glowing outline next to your farm." % (2 * n + 1), C_EARTH)
+	var btn: Button = r["btn"]
+	btn.pressed.connect(func() -> void: Game.expand_land())
+	refreshers.append(func() -> void:
+		var cost := Game.expansion_cost()
+		_price(btn, cost)
+		btn.disabled = Game.coins < cost)
+	if n + 1 < Game.MAX_GRID:
+		_section("Coming up")
+		for k in range(n + 1, Game.MAX_GRID):
+			var l := _label("%dx%d farm  ·  %s coins" % [k + 1, k + 1, Game.fmt(Game.LAND_COSTS[k - Game.MIN_GRID])], 18, C_SUB)
+			sheet_list.add_child(l)
+
+
+func _build_rebirth() -> void:
+	var gs := Game.golden_seeds
+	_info_card([
+		["%d Golden Seeds" % gs, 26, Color("a8741a")],
+		["Each seed adds +10%% to all income forever. Current bonus: +%d%%." % (gs * 10), 17, C_TEXT],
+		["Rebirths so far: %d" % Game.prestige_count, 17, C_SUB],
+	])
+	var r := _row("seed", "Sell the Farm", "", C_GOLD)
+	var btn: Button = r["btn"]
+	var desc: Label = r["desc"]
+	btn.text = "Rebirth"
+	var bar := ProgressBar.new()
+	bar.custom_minimum_size = Vector2(0, 26)
+	bar.show_percentage = false
+	sheet_list.add_child(bar)
+	_info_card([["Rebirth resets coins, land, crops and upgrades. You keep Golden Seeds and gems.", 17, C_SUB]])
+	btn.pressed.connect(func() -> void:
+		if Game.prestige_gain() > 0 and _confirm("rebirth", btn, "Confirm?"):
+			Game.do_prestige()
+			close_sheet())
+	refreshers.append(func() -> void:
+		var gain := Game.prestige_gain()
+		bar.value = clampf(Game.run_earned / Game.PRESTIGE_MIN * 100.0, 0.0, 100.0)
+		bar.visible = gain == 0
+		if gain > 0:
+			desc.text = "Earned this run: %s. Rebirth now for +%d Golden Seeds (+%d%% income)." % [Game.fmt(Game.run_earned), gain, gain * 10]
+		else:
+			desc.text = "Earn %s coins this run to rebirth. Progress: %s / %s." % [Game.fmt(Game.PRESTIGE_MIN), Game.fmt(Game.run_earned), Game.fmt(Game.PRESTIGE_MIN)]
+		btn.disabled = gain == 0)
+
+
+func _build_shop() -> void:
+	_section("Boosts")
+	var r1 := _row("bolt", "2x Earnings for 15 min", "Doubles every crop sale. Stacks with more time.", C_SKY)
+	var b1: Button = r1["btn"]
+	_price(b1, 25, true)
+	b1.pressed.connect(func() -> void:
+		if Game.spend_gems(25):
+			Game.add_boost(15)
+			show_toast("2x Earnings active!"))
+
+	var r2 := _row("sun", "Instant Harvest", "Ripens every crop on your farm right now.", C_SKY)
+	var b2: Button = r2["btn"]
+	_price(b2, 10, true)
+	b2.pressed.connect(func() -> void:
+		if Game.spend_gems(10):
+			Game.instant_grow())
+
+	var r3 := _row("coin", "Sack of Coins", "", C_SKY)
+	var b3: Button = r3["btn"]
+	var d3: Label = r3["desc"]
+	_price(b3, 15, true)
+	b3.pressed.connect(func() -> void:
+		var amount := _sack_amount()
+		if Game.spend_gems(15):
+			Game.add_coins(amount, false)
+			show_toast("+%s coins!" % Game.fmt(amount)))
+	refreshers.append(func() -> void:
+		d3.text = "Get %s coins instantly (about 10 minutes of farming)." % Game.fmt(_sack_amount()))
+
+	_section("Free rewards (placeholder ads)")
+	var r4 := _row("tv", "Watch an Ad: +5 Gems", "Simulated rewarded ad. Available every 3 minutes.", C_PINK)
+	var b4: Button = r4["btn"]
+	b4.pressed.connect(_watch_ad.bind("gems"))
+	var r5 := _row("tv", "Watch an Ad: 2x for 5 min", "Simulated rewarded ad. Shares the 3 minute cooldown.", C_PINK)
+	var b5: Button = r5["btn"]
+	b5.pressed.connect(_watch_ad.bind("boost"))
+	refreshers.append(func() -> void:
+		var left := Game.ad_cooldown_until - Game.now()
+		for b: Button in [b4, b5]:
+			b.disabled = left > 0.0
+			b.text = Game.fmt_time(left) if left > 0.0 else "Watch")
+
+	_section("Gem packs (placeholder store)")
+	for p in Monetization.PRODUCTS:
+		var gems: int = p["gems"]
+		var desc := "%d gems" % gems if gems > 0 else "Removes ads and doubles ad rewards."
+		var r := _row("gem", p["name"], desc, C_GREEN)
+		var b: Button = r["btn"]
+		b.text = p["price"]
+		var pid: String = p["id"]
+		b.pressed.connect(func() -> void: Monetization.purchase(pid))
+
+	_section("Settings")
+	var r6 := _row("", "Reset Progress", "Erase this farm and start again from a 3x3 plot.", C_RED)
+	var b6: Button = r6["btn"]
+	b6.text = "Reset"
+	b6.pressed.connect(func() -> void:
+		if _confirm("reset", b6, "Sure?"):
+			Game.reset_progress()
+			close_sheet())
+	var stats := _label("Lifetime coins earned: %s" % Game.fmt(Game.total_earned), 16, C_SUB)
+	sheet_list.add_child(stats)
+
+
+func _watch_ad(kind: String) -> void:
+	Monetization.show_rewarded_ad(kind, _ad_reward.bind(kind))
+
+
+func _ad_reward(kind: String) -> void:
+	Game.ad_cooldown_until = Game.now() + Game.AD_COOLDOWN
+	if kind == "gems":
+		Game.grant_gems(5)
+		show_toast("+5 gems!")
+	else:
+		Game.add_boost(5)
+		show_toast("2x Earnings active!")
+
+
+func _sack_amount() -> float:
+	return maxf(100.0, maxf(Game.automated_rate(), Game.income_per_sec()) * 600.0)
+
+
+# ================================================================ popups
+
+func _modal(title: String, body: String, buttons: Array) -> Control:
+	var root := Control.new()
+	root.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	root.mouse_filter = Control.MOUSE_FILTER_STOP
+	add_child(root)
+	var dim := ColorRect.new()
+	dim.color = Color(0.25, 0.18, 0.12, 0.45)
+	dim.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	root.add_child(dim)
+	dim.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	var center := CenterContainer.new()
+	center.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	root.add_child(center)
+	center.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+
+	var panel := PanelContainer.new()
+	panel.custom_minimum_size = Vector2(560, 0)
+	panel.add_theme_stylebox_override("panel", _sb(C_BG, 30, C_LINE, 28))
+	center.add_child(panel)
+	var vb := VBoxContainer.new()
+	vb.add_theme_constant_override("separation", 14)
+	panel.add_child(vb)
+	var t := _label(title, 34, C_TEXT)
+	t.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	vb.add_child(t)
+	var b := _label(body, 21, C_SUB)
+	b.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	b.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	b.custom_minimum_size = Vector2(500, 0)
+	vb.add_child(b)
+	for spec in buttons:
+		var col: Color = spec[2] if spec.size() > 2 else C_GREEN
+		var btn := _button(spec[0], col, 22)
+		btn.custom_minimum_size = Vector2(0, 72)
+		var cb: Callable = spec[1]
+		btn.pressed.connect(func() -> void:
+			root.queue_free()
+			if cb.is_valid():
+				cb.call())
+		vb.add_child(btn)
+	panel.pivot_offset = Vector2(280, 150)
+	panel.scale = Vector2(0.85, 0.85)
+	create_tween().tween_property(panel, "scale", Vector2.ONE, 0.25).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+	return root
+
+
+func _show_offline() -> void:
+	var info := Game.pending_offline
+	Game.pending_offline = {}
+	if info.is_empty():
+		return
+	var secs: float = info["secs"]
+	var earned: float = info["earned"]
+	if earned <= 0.0:
+		if secs > 120.0 and not Game.has("harvester"):
+			show_toast("Welcome back! Buy the Harvest Bot to earn while you're away.")
+		return
+	var body := "You were away for %s.\nYour farm earned %s coins." % [Game.fmt_time(secs), Game.fmt(earned)]
+	if secs > Game.offline_cap_seconds():
+		body += "\n\nOffline earnings stop after %s. Upgrade the Storage Silo to keep earning longer." % Game.fmt_time(Game.offline_cap_seconds())
+	_modal("Welcome back!", body, [
+		["Collect", Callable()],
+		["Watch Ad: Double It", _watch_offline_ad.bind(earned), C_PINK],
+	])
+
+
+func _watch_offline_ad(earned: float) -> void:
+	Monetization.show_rewarded_ad("offline", _offline_reward.bind(earned))
+
+
+func _offline_reward(earned: float) -> void:
+	Game.add_coins(earned)
+	show_toast("Doubled! +%s coins" % Game.fmt(earned))
+
+
+func _on_ad_requested(_placement: String, on_reward: Callable) -> void:
+	_modal("Ad Placeholder", "A rewarded video ad would play here.\nNo ad network is connected yet.", [
+		["Finish Ad & Claim Reward", on_reward, C_PINK],
+		["Cancel", Callable(), C_GREY],
+	])
+
+
+func show_toast(msg: String) -> void:
+	if toast_queue.size() < 4 and not toast_queue.has(msg) and not (toast_panel.visible and toast_lbl.text == msg):
+		toast_queue.append(msg)
+
+
+func _pop(c: Control) -> void:
+	c.pivot_offset = c.size * 0.5
+	var tw := create_tween()
+	tw.tween_property(c, "scale", Vector2(1.12, 1.12), 0.08)
+	tw.tween_property(c, "scale", Vector2.ONE, 0.12)
+
+
+# ================================================================ update loop
+
+func _on_state_changed() -> void:
+	_rebuild_seed_bar()
+	if sheet.visible:
+		_rebuild_sheet()
+	if not Game.pending_offline.is_empty():
+		_show_offline()
+	_refresh()
+
+
+func _process(delta: float) -> void:
+	refresh_t += delta
+	if refresh_t >= 0.2:
+		refresh_t = 0.0
+		_refresh()
+	if toast_t > 0.0:
+		toast_t -= delta
+		toast_panel.modulate.a = clampf(toast_t * 3.0, 0.0, 1.0)
+		if toast_t <= 0.0:
+			toast_panel.visible = false
+	elif not toast_queue.is_empty():
+		toast_lbl.text = toast_queue.pop_front()
+		toast_panel.visible = true
+		toast_panel.modulate.a = 1.0
+		toast_t = 2.4
+
+
+func _refresh() -> void:
+	coin_lbl.text = Game.fmt(Game.coins)
+	var rate := Game.income_per_sec()
+	rate_lbl.text = ("+%s / sec" % Game.fmt(rate)) if rate > 0.0 else "Tap soil to plant"
+	gem_lbl.text = str(Game.gems)
+	gs_lbl.text = str(Game.golden_seeds)
+	gs_box.visible = Game.golden_seeds > 0 or Game.prestige_gain() > 0
+	var boost_left := Game.boost_until - Game.now()
+	boost_chip.visible = boost_left > 0.0
+	if boost_left > 0.0:
+		boost_lbl.text = "2x Earnings  " + Game.fmt_time(boost_left)
+
+	for id in seed_cost_labels:
+		var l: Label = seed_cost_labels[id]
+		var afford := Game.coins >= float(Game.crop(id)["unlock"])
+		l.add_theme_color_override("font_color", C_GREEN.darkened(0.15) if afford else C_SUB)
+
+	var any_upgrade := false
+	for u in Game.UPGRADES:
+		if not Game.upgrade_maxed(u) and Game.coins >= Game.upgrade_cost(u):
+			any_upgrade = true
+			break
+	nav_dots["upgrades"].visible = any_upgrade
+	nav_dots["land"].visible = Game.grid_size < Game.MAX_GRID and Game.coins >= Game.expansion_cost()
+	nav_dots["rebirth"].visible = Game.prestige_gain() > 0
+	nav_dots["shop"].visible = Game.ad_cooldown_until <= Game.now()
+
+	for f in refreshers:
+		(f as Callable).call()
