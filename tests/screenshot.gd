@@ -1,7 +1,7 @@
 extends SceneTree
 ## Renders the game and saves screenshots (needs a display, e.g. xvfb-run).
 ##   godot --path . --rendering-driver opengl3 -s tests/screenshot.gd -- <out_dir> <scenario>
-## Scenarios: start, mid, late
+## Scenarios: start, mid, late, offline, crops, farm, goals, rebirth, shop, settings
 
 func _initialize() -> void:
 	var args := OS.get_cmdline_user_args()
@@ -57,13 +57,37 @@ func _initialize() -> void:
 		"offline":
 			g.coins = 5000.0
 			g.pending_offline = {"secs": 3.0 * 3600.0 + 640.0, "earned": 48250.0}
-		"shop", "upgrades", "settings":
+		"crops", "goals":
+			g.coins = 1e6
+			for id in ["sprinkler", "harvester"]:
+				g.buy_upgrade(id)
+			g.expand_land()
+			for id in ["carrot", "corn", "tomato"]:
+				g.unlock_crop(id)
+			g.fill_empty()
+			g.mastery = {"wheat": 23, "carrot": 12, "corn": 4}
+			g.stats["mastery"] = 23
+			g.stats["harvests"] = 640
+			g.claim_goal("harvest_10")
+			g.claim_goal("auto_1")
+			g.coins = 9800.0
+		"rebirth":
+			g.coins = 1e7
+			for id in ["sprinkler", "harvester", "replanter"]:
+				g.buy_upgrade(id)
+			g.golden_seeds = 14
+			g.seeds_spent = 6
+			g.perks = {"head_start": 1, "green_thumb": 2}
+			g.total_earned = 5.2e9
+			g.prestige_count = 3
+			g.coins = 2.4e6
+		"shop", "farm", "settings":
 			g.coins = 2600.0
 			g.buy_upgrade("sprinkler")
 	change_scene_to_file("res://scenes/main.tscn")
 	for i in 40:
 		await process_frame
-	if scenario in ["shop", "upgrades", "settings"]:
+	if scenario in ["shop", "farm", "settings", "crops", "goals", "rebirth"]:
 		var hud = current_scene.get_child(2).get_child(0)
 		hud.open_tab("shop" if scenario == "settings" else scenario)
 		for i in 20:

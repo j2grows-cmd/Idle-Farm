@@ -16,17 +16,48 @@ All art is drawn in code, and every sound and the music were synthesized by a sc
 | Pick a seed | Tap a card in the seed bar. The next locked crop shows its unlock price |
 | Fill Empty / Swap All | Plant the selected seed on every empty plot, or replant the whole farm with it |
 | Move the camera | Drag to pan, pinch (or use the mouse wheel) to zoom |
-| Expand | Open **Land**, or tap the glowing outline at the edge of your farm |
+| Expand | Open **Farm**, or tap the glowing outline at the edge of your farm |
+
+The bottom bar has five tabs: **Crops** (Mastery and unlocks), **Farm** (land and upgrades), **Goals**, **Rebirth** (with the Seed Vault) and **Shop**. A red dot on a tab means there's something you can buy or claim there.
 
 ### Progression
 
-- **8 crops**: Wheat, Carrot, Corn, Tomato, Pumpkin, Strawberry, Sunflower, Golden Wheat. Each one takes longer to grow and earns more per second.
-- **Land**: grow from 3x3 up to 10x10 (7 expansions).
-- **Automation**: Sprinkler System (auto-water), Harvest Bot (auto-harvest), Auto-Replanter (auto-replant). Each one also shows up on the island.
-- **Levelled upgrades**: Fertilizer (+20% speed), Market Stall (+25% price), Lucky Clover (+4% double-harvest chance), Storage Silo (+2h offline cap).
-- **Offline earnings**: an automated farm keeps earning while the app is closed, up to 2 hours by default. You see a "Welcome back" popup when you return.
-- **Rebirth**: after earning 1M coins in a run, sell the farm for Golden Seeds. Each seed adds +10% to all income permanently. You keep gems and Golden Seeds.
-- **Gems** (premium currency, 20 to start): 2x earnings boost, instant harvest, sack of coins.
+The game is built in layers, so there's always a next thing to buy, and the farm keeps working whether you're watching or not.
+
+1. **Tap to farm.** Plant, water and harvest by hand. Unlock 8 crops (Wheat, Carrot, Corn, Tomato, Pumpkin, Strawberry, Sunflower, Golden Wheat). Each one takes longer to grow and earns more per second.
+2. **Automate.** The Sprinkler System (auto-water), Harvest Bot (auto-harvest) and Auto-Replanter (auto-replant) take tapping out of the loop. Each one also shows up on the island.
+3. **Grow it.** Expand from 3x3 up to 10x10. Upgrades with no level cap: Fertilizer (+20% speed per level) and Market Stall (+25% price per level). Upgrades with a cap: Lucky Clover (double-harvest chance) and Storage Silo (longer offline earnings).
+4. **Crop Mastery** (Crops tab). This is the endless coin sink. Every crop has its own level:
+   - Each level adds +25% to that crop's value.
+   - Levels 10, 25, 50, 100, 150 and so on each **double** it.
+   - Each level costs 15% more than the last. Buy x1, x10 or Max.
+5. **Rebirth** (Rebirth tab). Sell the farm for **Golden Seeds**:
+   - The number of seeds depends on your *lifetime* earnings: the cube root of (lifetime coins / 1M). So 1M gives 1 seed, 8M gives 2, and 1B gives 10.
+   - Each seed you own adds +10% income forever.
+   - A rebirth resets coins, land, crops, upgrades and Mastery. A good time to rebirth is when it would roughly double your seeds.
+6. **Seed Vault** (permanent perks, bought with seeds). Spending seeds does not take away their income bonus.
+
+   | Perk | What it does |
+   | --- | --- |
+   | Head Start | Start every run with Sprinkler and Harvest Bot |
+   | Seed Drill | Start every run with the Auto-Replanter |
+   | Green Thumb | +25% growth speed per level (no level cap) |
+   | Surveyor | Start with a bigger farm |
+   | Long Nap | +4h offline earnings per level |
+   | Nest Egg | Start with 10x more coins per level |
+   | Seed Catalog | Keep your unlocked crops |
+   | Farm Manager | Buys Crop Mastery for you, so the farm levels itself |
+
+7. **Goals** (33 of them): harvests, automation, land, crops, Mastery, lifetime coins, lucky harvests, rebirths and seeds. Claiming one gives gems plus a permanent income bonus that lasts through rebirths.
+
+Also:
+
+- **Offline earnings**: an automated farm keeps earning while the app is closed. The base limit is 2 hours, and the Silo and Long Nap raise it. You see a "Welcome back" popup when you return.
+- **Gems** (premium currency, 20 to start, also earned from goals): 2x earnings boost, instant harvest, sack of coins.
+- **Pacing** (from the balance simulator):
+   - An active player automates in a few minutes and first rebirths at about 15 to 20 minutes.
+   - The next few runs take about 10 minutes each, then get longer: about 45 minutes, then 1.5 hours, then 3+ hours.
+   - By then, Mastery milestones and perks are where most of the growth comes from.
 
 ### Sound and music
 
@@ -69,7 +100,8 @@ tools/web.sh           Builds the web version and serves it on port 8060
 tools/serve_web.py     Small static server for the web build
 .devcontainer/         GitHub Codespaces configuration
 tests/smoke_test.gd    Headless logic test
-tests/screenshot.gd    Renders screenshots of sample game states
+tests/screenshot.gd    Renders screenshots of sample game states and each tab
+tests/balance_sim.gd   Plays the game automatically to check pacing
 ```
 
 Progress saves to `user://idle_acres_save.json` every 10 seconds and whenever the app goes to the background.
@@ -144,4 +176,15 @@ All the numbers are at the top of `scripts/game.gd`:
 - `CROPS`: unlock price, seed cost, grow time (seconds) and sell value
 - `UPGRADES`: base cost, cost growth per level, and max level
 - `LAND_COSTS`: price of each farm expansion
-- `PRESTIGE_MIN`: coins needed in one run before Rebirth unlocks
+- `MASTERY_COST_SECS`, `MASTERY_STEP`, `MASTERY_GROWTH`: Mastery prices and power. The first level costs this many seconds of one plot's income.
+- `SEED_DIVISOR`, `SEED_BONUS`: lifetime coins per Golden Seed (cube root) and income per seed
+- `PERKS`: Seed Vault perks (cost in seeds, cost growth, max level)
+- `GOALS`: goal targets, gem rewards and permanent income bonuses
+
+After changing numbers, run the balance simulator. It plays greedily: it taps until the Harvest Bot is bought, then buys whatever is cheapest, rebirths when its seeds would double, and buys perks. It prints a timeline of milestones:
+
+```bash
+godot --headless --path . -s tests/balance_sim.gd -- 4 3
+```
+
+The arguments are simulated hours and taps per second. It takes about 5 seconds per simulated hour. Set `SIM_LIVE=1` to print events as they happen.

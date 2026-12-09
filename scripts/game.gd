@@ -1,36 +1,55 @@
 extends Node
 ## Global game state, economy rules, automation and save/load.
 ## Registered as the "Game" autoload.
+##
+## Progression layers, from first minute to long term:
+##   1. Tap to plant, water and harvest on a 3x3 plot.
+##   2. Buy automation (sprinklers, harvest bot, replanter) so the farm runs itself.
+##   3. Crop Mastery: endless per-crop levels. Costs grow faster than income,
+##      so every run eventually hits a wall...
+##   4. ...which Rebirth breaks: Golden Seeds (from lifetime earnings) multiply
+##      all income and buy permanent Seed Vault perks that change the next run.
+##   5. Goals: lifetime milestones that pay gems and permanent income bonuses.
 
 signal coins_changed
 signal state_changed
 signal harvested(tile: Vector2i, amount: float, crop_id: String, lucky: bool, manual: bool)
 signal planted(tile: Vector2i)
 signal toast(msg: String)
+signal goal_ready(goal_id: String)
 
 const SAVE_PATH := "user://idle_acres_save.json"
-const SAVE_VERSION := 1
+const SAVE_VERSION := 2
 const MIN_GRID := 3
 const MAX_GRID := 10
 const START_COINS := 10.0
 const START_GEMS := 20
 const UNWATERED_SPEED := 0.25
 const BASE_OFFLINE_HOURS := 2.0
-const PRESTIGE_MIN := 1_000_000.0
 const AD_COOLDOWN := 180.0
 
+# --- Crop Mastery tuning
+const MASTERY_COST_SECS := 600.0    # first level costs 10 minutes of one plot's income
+const MASTERY_STEP := 0.25          # each level adds +25% value (milestones double it)
+const MASTERY_GROWTH := 1.15        # each level costs 15% more than the last
+
+# --- Rebirth tuning: total seeds ever = floor(cbrt(lifetime earnings / SEED_DIVISOR))
+const SEED_DIVISOR := 1_000_000.0
+const SEED_BONUS := 0.10            # +10% income per Golden Seed owned
+const PRESTIGE_MIN := SEED_DIVISOR  # lifetime earnings needed for the first seed
+
 # Cost to grow the farm from NxN to (N+1)x(N+1), starting at 3x3.
-const LAND_COSTS := [250.0, 1500.0, 8000.0, 40000.0, 200000.0, 1000000.0, 5000000.0]
+const LAND_COSTS := [250.0, 2000.0, 15000.0, 100000.0, 750000.0, 5000000.0, 40000000.0]
 
 const CROPS := [
 	{"id": "wheat", "name": "Wheat", "unlock": 0.0, "seed": 1.0, "time": 5.0, "value": 4.0},
 	{"id": "carrot", "name": "Carrot", "unlock": 60.0, "seed": 4.0, "time": 10.0, "value": 14.0},
-	{"id": "corn", "name": "Corn", "unlock": 400.0, "seed": 15.0, "time": 20.0, "value": 55.0},
-	{"id": "tomato", "name": "Tomato", "unlock": 2500.0, "seed": 60.0, "time": 40.0, "value": 230.0},
-	{"id": "pumpkin", "name": "Pumpkin", "unlock": 15000.0, "seed": 250.0, "time": 75.0, "value": 1000.0},
-	{"id": "strawberry", "name": "Strawberry", "unlock": 90000.0, "seed": 1000.0, "time": 120.0, "value": 4200.0},
-	{"id": "sunflower", "name": "Sunflower", "unlock": 600000.0, "seed": 4500.0, "time": 200.0, "value": 19000.0},
-	{"id": "golden_wheat", "name": "Golden Wheat", "unlock": 4000000.0, "seed": 20000.0, "time": 320.0, "value": 90000.0},
+	{"id": "corn", "name": "Corn", "unlock": 600.0, "seed": 15.0, "time": 20.0, "value": 55.0},
+	{"id": "tomato", "name": "Tomato", "unlock": 6000.0, "seed": 60.0, "time": 40.0, "value": 230.0},
+	{"id": "pumpkin", "name": "Pumpkin", "unlock": 60000.0, "seed": 250.0, "time": 75.0, "value": 1000.0},
+	{"id": "strawberry", "name": "Strawberry", "unlock": 600000.0, "seed": 1000.0, "time": 120.0, "value": 4200.0},
+	{"id": "sunflower", "name": "Sunflower", "unlock": 6000000.0, "seed": 4500.0, "time": 200.0, "value": 19000.0},
+	{"id": "golden_wheat", "name": "Golden Wheat", "unlock": 75000000.0, "seed": 20000.0, "time": 320.0, "value": 90000.0},
 ]
 
 const UPGRADES := [
@@ -40,9 +59,9 @@ const UPGRADES := [
 		"desc": "Harvests ripe crops for you, even while you're away."},
 	{"id": "replanter", "name": "Auto-Replanter", "icon": "cycle", "type": "once", "cost": 2500.0,
 		"desc": "Replants the same crop after each harvest. Pays the seed cost."},
-	{"id": "fertilizer", "name": "Fertilizer", "icon": "bag", "type": "level", "cost": 200.0, "scale": 2.1, "max": 25,
+	{"id": "fertilizer", "name": "Fertilizer", "icon": "bag", "type": "level", "cost": 200.0, "scale": 2.0, "max": 0,
 		"desc": "+20% growth speed per level."},
-	{"id": "market", "name": "Market Stall", "icon": "coin", "type": "level", "cost": 500.0, "scale": 2.3, "max": 30,
+	{"id": "market", "name": "Market Stall", "icon": "coin", "type": "level", "cost": 500.0, "scale": 2.2, "max": 0,
 		"desc": "+25% crop sell price per level."},
 	{"id": "lucky", "name": "Lucky Clover", "icon": "clover", "type": "level", "cost": 1200.0, "scale": 2.6, "max": 15,
 		"desc": "+4% chance per level to harvest double."},
@@ -50,13 +69,75 @@ const UPGRADES := [
 		"desc": "+2 hours of offline earnings per level (base 2 hours)."},
 ]
 
+# Permanent perks bought with Golden Seeds. They survive every Rebirth.
+const PERKS := [
+	{"id": "head_start", "name": "Head Start", "icon": "water", "cost": 2.0, "scale": 1.0, "max": 1,
+		"desc": "Begin every run with the Sprinkler System and Harvest Bot."},
+	{"id": "keep_replanter", "name": "Seed Drill", "icon": "cycle", "cost": 6.0, "scale": 1.0, "max": 1,
+		"desc": "Begin every run with the Auto-Replanter."},
+	{"id": "green_thumb", "name": "Green Thumb", "icon": "sun", "cost": 1.0, "scale": 1.6, "max": 0,
+		"desc": "+25% growth speed per level, forever."},
+	{"id": "surveyor", "name": "Surveyor", "icon": "land", "cost": 4.0, "scale": 3.0, "max": 3,
+		"desc": "Begin every run with a bigger farm (+1 row and column per level)."},
+	{"id": "seed_catalog", "name": "Seed Catalog", "icon": "seed", "cost": 40.0, "scale": 1.0, "max": 1,
+		"desc": "Keep your unlocked crops when you rebirth."},
+	{"id": "auto_mastery", "name": "Farm Manager", "icon": "bot", "cost": 60.0, "scale": 1.0, "max": 1,
+		"desc": "Automatically buys Crop Mastery for the crops on your farm."},
+	{"id": "long_nap", "name": "Long Nap", "icon": "silo", "cost": 3.0, "scale": 2.0, "max": 5,
+		"desc": "+4 hours of offline earnings per level."},
+	{"id": "nest_egg", "name": "Nest Egg", "icon": "coin", "cost": 5.0, "scale": 3.0, "max": 6,
+		"desc": "Start each run with more coins (x10 per level)."},
+]
+
+# Lifetime goals. "stat" names a value from goal_value(); "bonus" is permanent extra income.
+const GOALS := [
+	{"id": "harvest_10", "stat": "harvests", "target": 10, "gems": 5, "bonus": 0.01, "text": "Harvest 10 crops"},
+	{"id": "harvest_100", "stat": "harvests", "target": 100, "gems": 10, "bonus": 0.02, "text": "Harvest 100 crops"},
+	{"id": "harvest_1k", "stat": "harvests", "target": 1000, "gems": 15, "bonus": 0.03, "text": "Harvest 1,000 crops"},
+	{"id": "harvest_10k", "stat": "harvests", "target": 10000, "gems": 25, "bonus": 0.05, "text": "Harvest 10,000 crops"},
+	{"id": "harvest_100k", "stat": "harvests", "target": 100000, "gems": 50, "bonus": 0.1, "text": "Harvest 100,000 crops"},
+	{"id": "harvest_1m", "stat": "harvests", "target": 1000000, "gems": 100, "bonus": 0.2, "text": "Harvest 1,000,000 crops"},
+	{"id": "auto_1", "stat": "automation", "target": 1, "gems": 5, "bonus": 0.02, "text": "Install the Sprinkler System"},
+	{"id": "auto_2", "stat": "automation", "target": 2, "gems": 10, "bonus": 0.03, "text": "Own 2 automation upgrades"},
+	{"id": "auto_3", "stat": "automation", "target": 3, "gems": 15, "bonus": 0.05, "text": "Fully automate your farm"},
+	{"id": "land_4", "stat": "land", "target": 4, "gems": 5, "bonus": 0.02, "text": "Grow your farm to 4x4"},
+	{"id": "land_6", "stat": "land", "target": 6, "gems": 10, "bonus": 0.03, "text": "Grow your farm to 6x6"},
+	{"id": "land_8", "stat": "land", "target": 8, "gems": 20, "bonus": 0.05, "text": "Grow your farm to 8x8"},
+	{"id": "land_10", "stat": "land", "target": 10, "gems": 40, "bonus": 0.1, "text": "Grow your farm to 10x10"},
+	{"id": "crops_3", "stat": "crops", "target": 3, "gems": 5, "bonus": 0.02, "text": "Unlock 3 crops"},
+	{"id": "crops_5", "stat": "crops", "target": 5, "gems": 15, "bonus": 0.04, "text": "Unlock 5 crops"},
+	{"id": "crops_8", "stat": "crops", "target": 8, "gems": 40, "bonus": 0.1, "text": "Unlock Golden Wheat"},
+	{"id": "mastery_10", "stat": "mastery", "target": 10, "gems": 5, "bonus": 0.02, "text": "Reach Mastery 10 on any crop"},
+	{"id": "mastery_25", "stat": "mastery", "target": 25, "gems": 10, "bonus": 0.03, "text": "Reach Mastery 25 on any crop"},
+	{"id": "mastery_50", "stat": "mastery", "target": 50, "gems": 20, "bonus": 0.05, "text": "Reach Mastery 50 on any crop"},
+	{"id": "mastery_100", "stat": "mastery", "target": 100, "gems": 40, "bonus": 0.1, "text": "Reach Mastery 100 on any crop"},
+	{"id": "mastery_200", "stat": "mastery", "target": 200, "gems": 80, "bonus": 0.2, "text": "Reach Mastery 200 on any crop"},
+	{"id": "earn_10k", "stat": "earned", "target": 1e4, "gems": 5, "bonus": 0.02, "text": "Earn 10K coins in total"},
+	{"id": "earn_1m", "stat": "earned", "target": 1e6, "gems": 10, "bonus": 0.03, "text": "Earn 1M coins in total"},
+	{"id": "earn_1b", "stat": "earned", "target": 1e9, "gems": 25, "bonus": 0.05, "text": "Earn 1B coins in total"},
+	{"id": "earn_1t", "stat": "earned", "target": 1e12, "gems": 50, "bonus": 0.1, "text": "Earn 1T coins in total"},
+	{"id": "earn_1qa", "stat": "earned", "target": 1e15, "gems": 100, "bonus": 0.2, "text": "Earn 1Qa coins in total"},
+	{"id": "lucky_10", "stat": "lucky", "target": 10, "gems": 5, "bonus": 0.02, "text": "Get 10 lucky harvests"},
+	{"id": "lucky_500", "stat": "lucky", "target": 500, "gems": 20, "bonus": 0.05, "text": "Get 500 lucky harvests"},
+	{"id": "rebirth_1", "stat": "rebirths", "target": 1, "gems": 20, "bonus": 0.05, "text": "Rebirth for the first time"},
+	{"id": "rebirth_5", "stat": "rebirths", "target": 5, "gems": 40, "bonus": 0.1, "text": "Rebirth 5 times"},
+	{"id": "rebirth_20", "stat": "rebirths", "target": 20, "gems": 100, "bonus": 0.25, "text": "Rebirth 20 times"},
+	{"id": "seeds_100", "stat": "seeds", "target": 100, "gems": 50, "bonus": 0.1, "text": "Own 100 Golden Seeds"},
+	{"id": "seeds_1k", "stat": "seeds", "target": 1000, "gems": 100, "bonus": 0.25, "text": "Own 1,000 Golden Seeds"},
+]
+
 var coins := START_COINS
 var gems := START_GEMS
-var golden_seeds := 0
+var golden_seeds := 0          # total seeds ever earned: each gives SEED_BONUS income
+var seeds_spent := 0           # seeds spent on perks (spending does not reduce the bonus)
 var grid_size := MIN_GRID
 var tiles: Array = []
 var unlocked := {"wheat": true}
-var levels := {}
+var levels := {}               # run upgrades: id -> level
+var perks := {}                # permanent perks: id -> level
+var mastery := {}              # crop id -> mastery level (1 = base)
+var goals_claimed := {}        # goal id -> true
+var stats := {"harvests": 0, "lucky": 0, "land": MIN_GRID, "crops": 1, "mastery": 1}
 var selected_crop := "wheat"
 var run_earned := 0.0
 var total_earned := 0.0
@@ -68,9 +149,10 @@ var pending_offline := {}
 
 var _recent: Array = []
 var _save_timer := 0.0
-var _replant_timer := 0.0
+var _tick_timer := 0.0
 var _paused_at := 0.0
 var _crop_by_id := {}
+var _goal_bonus := 0.0
 var _rng := RandomNumberGenerator.new()
 
 
@@ -80,6 +162,7 @@ func _ready() -> void:
 	_rng.randomize()
 	_reset_tiles()
 	load_game()
+	_recalc_goal_bonus()
 
 
 # ---------------------------------------------------------------- helpers
@@ -92,15 +175,22 @@ static func fmt(n: float) -> String:
 	var units := ["", "K", "M", "B", "T", "Qa", "Qi", "Sx", "Sp", "Oc", "No", "Dc"]
 	var v := n
 	var i := 0
-	while absf(v) >= 1000.0 and i < units.size() - 1:
+	while absf(v) >= 1000.0 and i < 400:
 		v /= 1000.0
 		i += 1
+	var suffix := ""
+	if i < units.size():
+		suffix = units[i]
+	else:
+		# beyond Decillion: aa, ab, ac ... zz
+		var k := i - units.size()
+		suffix = char(97 + (k / 26) % 26) + char(97 + k % 26)
 	if i == 0:
 		if absf(v) < 10.0 and v != floorf(v):
 			return "%.1f" % v
 		return str(int(floorf(v)))
 	var pattern := "%.2f" if absf(v) < 10.0 else ("%.1f" if absf(v) < 100.0 else "%.0f")
-	return (pattern % v) + units[i]
+	return (pattern % v) + suffix
 
 
 static func fmt_time(secs: float) -> String:
@@ -109,7 +199,9 @@ static func fmt_time(secs: float) -> String:
 		return "%ds" % s
 	if s < 3600:
 		return "%dm %ds" % [s / 60, s % 60]
-	return "%dh %dm" % [s / 3600, (s % 3600) / 60]
+	if s < 86400:
+		return "%dh %dm" % [s / 3600, (s % 3600) / 60]
+	return "%dd %dh" % [s / 86400, (s % 86400) / 3600]
 
 
 func crop(id: String) -> Dictionary:
@@ -142,24 +234,36 @@ func has(id: String) -> bool:
 	return lvl(id) > 0
 
 
+func perk(id: String) -> int:
+	return int(perks.get(id, 0))
+
+
 func boost_active() -> bool:
 	return now() < boost_until
 
 
+func is_automated() -> bool:
+	return has("sprinkler") and has("harvester") and has("replanter")
+
+
 func speed_mult() -> float:
-	return 1.0 + 0.2 * lvl("fertilizer")
+	return (1.0 + 0.2 * lvl("fertilizer")) * (1.0 + 0.25 * perk("green_thumb"))
+
+
+func seed_mult() -> float:
+	return 1.0 + SEED_BONUS * golden_seeds
+
+
+func goal_mult() -> float:
+	return 1.0 + _goal_bonus
 
 
 func base_income_mult() -> float:
-	return (1.0 + 0.25 * lvl("market")) * (1.0 + 0.1 * golden_seeds)
+	return (1.0 + 0.25 * lvl("market")) * seed_mult() * goal_mult()
 
 
 func income_mult() -> float:
 	return base_income_mult() * (2.0 if boost_active() else 1.0)
-
-
-func sell_value(id: String) -> float:
-	return float(crop(id).get("value", 0.0)) * income_mult()
 
 
 func lucky_chance() -> float:
@@ -167,33 +271,112 @@ func lucky_chance() -> float:
 
 
 func offline_cap_seconds() -> float:
-	return (BASE_OFFLINE_HOURS + 2.0 * lvl("silo")) * 3600.0
+	return (BASE_OFFLINE_HOURS + 2.0 * lvl("silo") + 4.0 * perk("long_nap")) * 3600.0
 
 
 func grow_time(id: String) -> float:
 	return float(crop(id).get("time", 1.0)) / speed_mult()
 
 
-## Average coins per second over the last 20 seconds of play.
+## Coins per harvest of one plot, before the temporary 2x boost.
+func base_value(id: String) -> float:
+	return float(crop(id).get("value", 0.0)) * mastery_mult(id) * base_income_mult()
+
+
+func sell_value(id: String) -> float:
+	return base_value(id) * (2.0 if boost_active() else 1.0)
+
+
+## Average coins per second: the steady automated rate when the farm runs itself,
+## otherwise what was actually earned over the last 20 seconds.
 func income_per_sec() -> float:
+	if is_automated():
+		return automated_rate() * (2.0 if boost_active() else 1.0)
 	var total := 0.0
 	for e in _recent:
 		total += float(e[1])
 	return total / 20.0
 
 
-## Steady-state income for a fully automated farm (used for the shop's coin sack).
+## Steady-state income for a fully automated farm (no boost).
 func automated_rate() -> float:
 	var r := 0.0
+	var luck := 1.0 + lucky_chance()
 	for y in grid_size:
 		for x in grid_size:
 			var t := tile(x, y)
 			var id: String = t["c"] if t["c"] != "" else t["l"]
 			if id == "":
 				continue
-			var c := crop(id)
-			r += (float(c["value"]) * base_income_mult() - float(c["seed"])) / grow_time(id)
+			r += (base_value(id) * luck - float(crop(id)["seed"])) / grow_time(id)
 	return maxf(r, 0.0)
+
+
+# ---------------------------------------------------------------- crop mastery
+
+func mastery_level(id: String) -> int:
+	return int(mastery.get(id, 1))
+
+
+## Number of x2 milestones reached: at levels 10, 25, then every 50.
+static func milestones_at(level: int) -> int:
+	return int(level >= 10) + int(level >= 25) + level / 50
+
+
+static func next_milestone(level: int) -> int:
+	if level < 10:
+		return 10
+	if level < 25:
+		return 25
+	return (level / 50 + 1) * 50
+
+
+func mastery_mult(id: String) -> float:
+	var l := mastery_level(id)
+	return (1.0 + MASTERY_STEP * (l - 1)) * pow(2.0, milestones_at(l))
+
+
+## Priced by the crop's income per second (not its sale price), so moving up to a
+## better crop is always worth it: its levels cost the same relative to what it earns.
+func mastery_base_cost(id: String) -> float:
+	var c := crop(id)
+	return float(c.get("value", 1.0)) / float(c.get("time", 1.0)) * MASTERY_COST_SECS
+
+
+## Cost to buy `n` more mastery levels for a crop.
+func mastery_cost(id: String, n: int = 1) -> float:
+	var r := MASTERY_GROWTH
+	var first := mastery_base_cost(id) * pow(r, mastery_level(id) - 1)
+	return first * (pow(r, n) - 1.0) / (r - 1.0)
+
+
+## How many levels the current coins can buy (at least 0).
+func mastery_affordable(id: String, budget: float = -1.0) -> int:
+	if budget < 0.0:
+		budget = coins
+	var r := MASTERY_GROWTH
+	var first := mastery_base_cost(id) * pow(r, mastery_level(id) - 1)
+	if budget < first:
+		return 0
+	return int(floor(log(budget * (r - 1.0) / first + 1.0) / log(r)))
+
+
+func buy_mastery(id: String, n: int) -> int:
+	if not unlocked.has(id) or n <= 0:
+		return 0
+	n = mini(n, mastery_affordable(id))
+	if n <= 0:
+		return 0
+	var cost := mastery_cost(id, n)
+	if not spend(cost):
+		return 0
+	var before := milestones_at(mastery_level(id))
+	mastery[id] = mastery_level(id) + n
+	stats["mastery"] = maxi(int(stats["mastery"]), mastery_level(id))
+	if milestones_at(mastery_level(id)) > before:
+		toast.emit("%s milestone! Value x2." % crop(id)["name"])
+	_check_goals()
+	return n
 
 
 # ---------------------------------------------------------------- coins & gems
@@ -291,6 +474,8 @@ func harvest(p: Vector2i, manual: bool = false) -> void:
 	var lucky := _rng.randf() < lucky_chance()
 	if lucky:
 		amount *= 2.0
+		stats["lucky"] = int(stats["lucky"]) + 1
+	stats["harvests"] = int(stats["harvests"]) + 1
 	t["l"] = id
 	t["c"] = ""
 	t["p"] = 0.0
@@ -343,10 +528,28 @@ func unlock_crop(id: String) -> bool:
 		return false
 	unlocked[id] = true
 	selected_crop = id
+	stats["crops"] = maxi(int(stats["crops"]), unlocked.size())
 	toast.emit("%s unlocked!" % crop(id)["name"])
+	_check_goals()
 	state_changed.emit()
 	save_game()
 	return true
+
+
+## The most valuable unlocked crop whose seeds could fill the whole farm right now.
+func best_affordable_crop() -> String:
+	var best := "wheat"
+	for c in CROPS:
+		if unlocked.has(c["id"]) and float(c["seed"]) * grid_size * grid_size <= coins:
+			best = c["id"]
+	return best
+
+
+func next_locked_crop() -> Dictionary:
+	for c in CROPS:
+		if not unlocked.has(c["id"]):
+			return c
+	return {}
 
 
 func upgrade_def(id: String) -> Dictionary:
@@ -363,8 +566,9 @@ func upgrade_cost(u: Dictionary) -> float:
 
 
 func upgrade_maxed(u: Dictionary) -> bool:
-	var cap: int = 1 if u["type"] == "once" else int(u["max"])
-	return lvl(u["id"]) >= cap
+	if u["type"] == "once":
+		return lvl(u["id"]) >= 1
+	return int(u["max"]) > 0 and lvl(u["id"]) >= int(u["max"])
 
 
 func buy_upgrade(id: String) -> bool:
@@ -378,6 +582,7 @@ func buy_upgrade(id: String) -> bool:
 		for t in tiles:
 			if t["c"] != "":
 				t["w"] = true
+	_check_goals()
 	state_changed.emit()
 	save_game()
 	return true
@@ -396,18 +601,76 @@ func expand_land() -> bool:
 		toast.emit("Not enough coins to expand.")
 		return false
 	grid_size += 1
+	stats["land"] = maxi(int(stats["land"]), grid_size)
 	toast.emit("Your farm is now %dx%d!" % [grid_size, grid_size])
+	_check_goals()
 	state_changed.emit()
 	save_game()
 	return true
 
 
-# ---------------------------------------------------------------- prestige
+# ---------------------------------------------------------------- rebirth & perks
 
+static func seeds_for(lifetime: float) -> int:
+	# Cube root: doubling your seeds takes 8x the lifetime earnings, which keeps
+	# the seed -> income -> seed loop from running away.
+	return int(floor(pow(maxf(lifetime, 0.0) / SEED_DIVISOR, 1.0 / 3.0) + 1e-9))
+
+
+## Golden Seeds you would receive by rebirthing right now.
 func prestige_gain() -> int:
-	if run_earned < PRESTIGE_MIN:
-		return 0
-	return int(floor(2.0 * sqrt(run_earned / PRESTIGE_MIN)))
+	return maxi(0, seeds_for(total_earned) - golden_seeds)
+
+
+## Lifetime earnings needed for the next Golden Seed.
+func next_seed_at() -> float:
+	var target := maxi(seeds_for(total_earned), golden_seeds) + 1
+	return pow(float(target), 3.0) * SEED_DIVISOR
+
+
+func seeds_available() -> int:
+	return golden_seeds - seeds_spent
+
+
+func perk_def(id: String) -> Dictionary:
+	for p in PERKS:
+		if p["id"] == id:
+			return p
+	return {}
+
+
+func perk_cost(p: Dictionary) -> int:
+	return int(round(float(p["cost"]) * pow(float(p["scale"]), perk(p["id"]))))
+
+
+func perk_maxed(p: Dictionary) -> bool:
+	return int(p["max"]) > 0 and perk(p["id"]) >= int(p["max"])
+
+
+func buy_perk(id: String) -> bool:
+	var p := perk_def(id)
+	if p.is_empty() or perk_maxed(p):
+		return false
+	var cost := perk_cost(p)
+	if seeds_available() < cost:
+		return false
+	seeds_spent += cost
+	perks[id] = perk(id) + 1
+	# Perks that grant run upgrades apply right away, too.
+	if id == "head_start":
+		levels["sprinkler"] = maxi(lvl("sprinkler"), 1)
+		levels["harvester"] = maxi(lvl("harvester"), 1)
+	elif id == "keep_replanter":
+		levels["replanter"] = maxi(lvl("replanter"), 1)
+	elif id == "surveyor":
+		grid_size = maxi(grid_size, MIN_GRID + perk("surveyor"))
+	state_changed.emit()
+	save_game()
+	return true
+
+
+func start_coins() -> float:
+	return START_COINS * pow(10.0, perk("nest_egg"))
 
 
 func do_prestige() -> bool:
@@ -416,32 +679,109 @@ func do_prestige() -> bool:
 		return false
 	golden_seeds += g
 	prestige_count += 1
-	coins = START_COINS
-	grid_size = MIN_GRID
+	coins = start_coins()
+	grid_size = MIN_GRID + perk("surveyor")
 	_reset_tiles()
-	unlocked = {"wheat": true}
+	if perk("seed_catalog") == 0:
+		unlocked = {"wheat": true}
+	selected_crop = best_affordable_crop()
 	levels = {}
-	selected_crop = "wheat"
+	if perk("head_start") > 0:
+		levels["sprinkler"] = 1
+		levels["harvester"] = 1
+	if perk("keep_replanter") > 0:
+		levels["replanter"] = 1
+	mastery = {}
 	run_earned = 0.0
 	_recent.clear()
-	toast.emit("Reborn with %d Golden Seeds! All income +%d%%." % [golden_seeds, golden_seeds * 10])
+	toast.emit("Reborn with %s Golden Seeds! Income x%s." % [fmt(golden_seeds), fmt(seed_mult())])
+	_check_goals()
 	state_changed.emit()
 	coins_changed.emit()
 	save_game()
 	return true
 
 
+# ---------------------------------------------------------------- goals
+
+func goal_value(stat: String) -> float:
+	match stat:
+		"harvests", "lucky", "land", "crops", "mastery":
+			return float(stats.get(stat, 0))
+		"automation":
+			return float(int(has("sprinkler")) + int(has("harvester")) + int(has("replanter")))
+		"earned":
+			return total_earned
+		"rebirths":
+			return float(prestige_count)
+		"seeds":
+			return float(golden_seeds)
+	return 0.0
+
+
+func goal_complete(g: Dictionary) -> bool:
+	return goal_value(g["stat"]) >= float(g["target"])
+
+
+func goals_ready() -> int:
+	var n := 0
+	for g in GOALS:
+		if not goals_claimed.has(g["id"]) and goal_complete(g):
+			n += 1
+	return n
+
+
+func claim_goal(id: String) -> bool:
+	for g in GOALS:
+		if g["id"] == id and not goals_claimed.has(id) and goal_complete(g):
+			goals_claimed[id] = true
+			gems += int(g["gems"])
+			_recalc_goal_bonus()
+			state_changed.emit()
+			coins_changed.emit()
+			save_game()
+			return true
+	return false
+
+
+func _recalc_goal_bonus() -> void:
+	_goal_bonus = 0.0
+	for g in GOALS:
+		if goals_claimed.has(g["id"]):
+			_goal_bonus += float(g["bonus"])
+
+
+var _announced := {}
+
+func _check_goals() -> void:
+	for g in GOALS:
+		var id: String = g["id"]
+		if not goals_claimed.has(id) and not _announced.has(id) and goal_complete(g):
+			_announced[id] = true
+			goal_ready.emit(id)
+
+
 # ---------------------------------------------------------------- simulation
 
 func _process(delta: float) -> void:
-	delta = minf(delta, 1.0)
+	step(minf(delta, 1.0))
+	_save_timer += delta
+	if _save_timer >= 10.0:
+		_save_timer = 0.0
+		save_game()
+
+
+## Advances the farm by `delta` seconds. Split out from _process so tests and
+## the balance simulator can fast-forward time.
+func step(delta: float) -> void:
 	var sprink := has("sprinkler")
 	var harv := has("harvester")
 	var sm := speed_mult()
-	_replant_timer += delta
-	var retry_replant := has("replanter") and _replant_timer >= 1.0
-	if retry_replant:
-		_replant_timer = 0.0
+	_tick_timer += delta
+	var tick := _tick_timer >= 1.0
+	if tick:
+		_tick_timer = 0.0
+	var retry_replant := tick and has("replanter")
 	for y in grid_size:
 		for x in grid_size:
 			var t: Dictionary = tiles[x + y * MAX_GRID]
@@ -460,15 +800,32 @@ func _process(delta: float) -> void:
 				t["p"] = minf(1.0, p + delta * rate)
 			if float(t["p"]) >= 1.0 and harv:
 				harvest(Vector2i(x, y))
-
+	if tick:
+		if perk("auto_mastery") > 0:
+			_auto_buy_mastery()
+		_check_goals()
 	var cutoff := now() - 20.0
 	while not _recent.is_empty() and float(_recent[0][0]) < cutoff:
 		_recent.pop_front()
 
-	_save_timer += delta
-	if _save_timer >= 10.0:
-		_save_timer = 0.0
-		save_game()
+
+## Farm Manager perk: levels up the crops in use, spending up to half the coins.
+func _auto_buy_mastery() -> void:
+	var in_use := {}
+	for y in grid_size:
+		for x in grid_size:
+			var t := tile(x, y)
+			var id: String = t["c"] if t["c"] != "" else t["l"]
+			if id != "":
+				in_use[id] = true
+	for id in in_use:
+		var n := mastery_affordable(id, coins * 0.5)
+		if n > 0:
+			var cost := mastery_cost(id, n)
+			coins -= cost
+			mastery[id] = mastery_level(id) + n
+			stats["mastery"] = maxi(int(stats["mastery"]), mastery_level(id))
+			coins_changed.emit()
 
 
 ## Advances the farm by `seconds` of real time while the game was closed.
@@ -479,8 +836,9 @@ func apply_offline(seconds: float) -> float:
 	var harv := has("harvester")
 	var repl := has("replanter")
 	var sm := speed_mult()
-	var mult := base_income_mult() * (1.0 + lucky_chance())
+	var luck := 1.0 + lucky_chance()
 	var earned := 0.0
+	var harvests := 0.0
 	for y in grid_size:
 		for x in grid_size:
 			var t := tile(x, y)
@@ -499,8 +857,9 @@ func apply_offline(seconds: float) -> float:
 				t["p"] = 1.0
 				continue
 			var remaining := secs - to_finish
-			var val := float(c["value"]) * mult
+			var val := base_value(id) * luck
 			earned += val
+			harvests += 1.0
 			if not repl:
 				t["c"] = ""
 				t["p"] = 0.0
@@ -509,14 +868,17 @@ func apply_offline(seconds: float) -> float:
 			var cycle := float(c["time"]) / sm / (1.0 if sprink else UNWATERED_SPEED)
 			var cycles := floorf(remaining / cycle)
 			earned += cycles * val - (cycles + 1.0) * float(c["seed"])
+			harvests += cycles
 			t["p"] = (remaining - cycles * cycle) / cycle
 			t["w"] = sprink
 	earned = maxf(earned, 0.0)
+	stats["harvests"] = int(stats["harvests"]) + int(harvests)
 	if earned > 0.0:
 		coins += earned
 		run_earned += earned
 		total_earned += earned
 		coins_changed.emit()
+	_check_goals()
 	return earned
 
 
@@ -545,10 +907,15 @@ func save_game() -> void:
 		"coins": coins,
 		"gems": gems,
 		"gs": golden_seeds,
+		"gs_spent": seeds_spent,
 		"grid": grid_size,
 		"tiles": tiles,
 		"unlocked": unlocked.keys(),
 		"levels": levels,
+		"perks": perks,
+		"mastery": mastery,
+		"goals": goals_claimed.keys(),
+		"stats": stats,
 		"sel": selected_crop,
 		"run": run_earned,
 		"total": total_earned,
@@ -562,6 +929,14 @@ func save_game() -> void:
 		f.store_string(JSON.stringify(data))
 
 
+static func _int_dict(v) -> Dictionary:
+	var out := {}
+	if typeof(v) == TYPE_DICTIONARY:
+		for k in v:
+			out[str(k)] = int(v[k])
+	return out
+
+
 func load_game() -> void:
 	if not FileAccess.file_exists(SAVE_PATH):
 		return
@@ -571,6 +946,7 @@ func load_game() -> void:
 	coins = float(d.get("coins", START_COINS))
 	gems = int(d.get("gems", START_GEMS))
 	golden_seeds = int(d.get("gs", 0))
+	seeds_spent = clampi(int(d.get("gs_spent", 0)), 0, golden_seeds)
 	grid_size = clampi(int(d.get("grid", MIN_GRID)), MIN_GRID, MAX_GRID)
 	run_earned = float(d.get("run", 0.0))
 	total_earned = float(d.get("total", 0.0))
@@ -581,11 +957,18 @@ func load_game() -> void:
 	for id in d.get("unlocked", []):
 		if _crop_by_id.has(str(id)):
 			unlocked[str(id)] = true
-	levels = {}
-	var lv = d.get("levels", {})
-	if typeof(lv) == TYPE_DICTIONARY:
-		for k in lv:
-			levels[str(k)] = int(lv[k])
+	levels = _int_dict(d.get("levels", {}))
+	perks = _int_dict(d.get("perks", {}))
+	mastery = _int_dict(d.get("mastery", {}))
+	goals_claimed = {}
+	for id in d.get("goals", []):
+		goals_claimed[str(id)] = true
+	var st = d.get("stats", {})
+	if typeof(st) == TYPE_DICTIONARY:
+		for k in stats.keys():
+			stats[k] = int(st.get(k, stats[k]))
+	stats["land"] = maxi(int(stats["land"]), grid_size)
+	stats["crops"] = maxi(int(stats["crops"]), unlocked.size())
 	var sel := str(d.get("sel", "wheat"))
 	selected_crop = sel if unlocked.has(sel) else "wheat"
 	_reset_tiles()
@@ -603,6 +986,7 @@ func load_game() -> void:
 				"w": bool(s.get("w", false)),
 				"l": last if _crop_by_id.has(last) else "",
 			}
+	_recalc_goal_bonus()
 	var away := now() - float(d.get("time", now()))
 	if away > 30.0:
 		var earned := apply_offline(away)
@@ -615,10 +999,17 @@ func reset_progress() -> void:
 	coins = START_COINS
 	gems = START_GEMS
 	golden_seeds = 0
+	seeds_spent = 0
 	grid_size = MIN_GRID
 	_reset_tiles()
 	unlocked = {"wheat": true}
 	levels = {}
+	perks = {}
+	mastery = {}
+	goals_claimed = {}
+	_announced = {}
+	stats = {"harvests": 0, "lucky": 0, "land": MIN_GRID, "crops": 1, "mastery": 1}
+	_goal_bonus = 0.0
 	selected_crop = "wheat"
 	run_earned = 0.0
 	total_earned = 0.0

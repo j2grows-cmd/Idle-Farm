@@ -27,4 +27,4 @@ func _ready() -> void:
 	var hud := Hud.new()
 	hud.farm = farm
 	ui.add_child(hud)
-	farm.ghost_tapped.connect(func() -> void: hud.open_tab("land"))
+	farm.ghost_tapped.connect(func() -> void: hud.open_tab("farm"))

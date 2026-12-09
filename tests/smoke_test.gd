@@ -70,12 +70,63 @@ func _initialize() -> void:
 	check(absf(g.coins - coins_saved) / coins_saved < 0.01, "load restores coins")
 	check(g.grid_size == 4 and g.has("replanter"), "load restores land and upgrades")
 
-	# prestige
-	g.run_earned = 4e6
-	check(g.prestige_gain() == 4, "4M earned gives 4 golden seeds")
+	# crop mastery
+	check(g.mastery_level("wheat") == 1 and absf(g.mastery_mult("wheat") - 1.0) < 1e-6, "mastery starts at level 1 (x1)")
+	check(g.milestones_at(9) == 0 and g.milestones_at(10) == 1 and g.milestones_at(25) == 2 and g.milestones_at(100) == 4, "mastery milestones at 10, 25, then every 50")
+	var c1: float = g.mastery_cost("wheat", 1)
+	check(absf(g.mastery_cost("wheat", 2) - c1 * (1.0 + g.MASTERY_GROWTH)) < 0.01, "mastery levels get more expensive")
+	g.coins = g.mastery_cost("wheat", 9)
+	check(g.mastery_affordable("wheat") == 9, "mastery_affordable matches mastery_cost")
+	check(g.buy_mastery("wheat", 100) == 9 and g.mastery_level("wheat") == 10, "buy max mastery stops at what you can afford")
+	check(absf(g.mastery_mult("wheat") - (1.0 + 0.25 * 9) * 2.0) < 1e-6, "level 10 hits the first x2 milestone")
+	check(g.coins < 1.0, "mastery spends the coins")
+
+	# goals
+	check(g.goals_ready() > 0, "early goals are ready to claim")
+	var gems0: int = g.gems
+	var mult0: float = g.goal_mult()
+	check(g.claim_goal("land_4") and g.gems == gems0 + 5, "claiming a goal pays gems")
+	check(g.goal_mult() > mult0, "claimed goals add permanent income")
+	check(not g.claim_goal("land_4"), "a goal can only be claimed once")
+	check(not g.claim_goal("land_10"), "unfinished goals cannot be claimed")
+
+	# rebirth: cube-root Golden Seeds from lifetime earnings
+	check(g.seeds_for(999_999.0) == 0 and g.seeds_for(1e6) == 1 and g.seeds_for(8e6) == 2 and g.seeds_for(1e9) == 10, "seeds grow with the cube root of lifetime earnings")
+	g.total_earned = 27e6
+	check(g.prestige_gain() == 3, "27M lifetime earned gives 3 golden seeds")
+	check(absf(g.next_seed_at() - 64e6) < 1.0, "next seed at 64M")
 	check(g.do_prestige(), "rebirth works")
-	check(g.grid_size == 3 and g.levels.is_empty() and g.golden_seeds == 4, "rebirth resets the farm, keeps seeds")
-	check(absf(g.sell_value("wheat") - 4.0 * 1.4) < 0.001, "golden seeds boost income by 10% each")
+	check(g.grid_size == 3 and g.levels.is_empty() and g.mastery.is_empty() and g.golden_seeds == 3, "rebirth resets the farm and mastery, keeps seeds")
+	check(g.prestige_gain() == 0, "no new seeds until lifetime earnings grow")
+	check(g.selected_crop == "wheat" and g.unlocked.size() == 1, "rebirth resets crops to wheat")
+	check(absf(g.seed_mult() - 1.3) < 1e-6, "golden seeds boost income by 10% each")
+	check(absf(g.sell_value("wheat") - 4.0 * 1.3 * g.goal_mult()) < 0.001, "sell value includes seed and goal bonuses")
+
+	# seed vault perks
+	check(g.buy_perk("head_start") and g.has("sprinkler") and g.has("harvester"), "Head Start grants sprinkler + harvester now")
+	check(g.seeds_available() == 1 and g.golden_seeds == 3, "spending seeds keeps their income bonus")
+	check(not g.buy_perk("head_start"), "Head Start is one-time")
+	check(not g.buy_perk("seed_catalog"), "cannot afford perks without seeds")
+	check(g.buy_perk("green_thumb") and absf(g.speed_mult() - 1.25) < 1e-6, "Green Thumb speeds up growth")
+	g.golden_seeds = 100
+	check(g.buy_perk("surveyor") and g.grid_size == 4, "Surveyor grows the farm right away")
+	check(g.buy_perk("seed_catalog") and g.buy_perk("nest_egg"), "buy Seed Catalog + Nest Egg")
+	g.coins = 1e6
+	g.unlock_crop("carrot")
+	g.unlock_crop("corn")
+	g.total_earned = 1e15
+	check(g.do_prestige(), "second rebirth")
+	check(g.unlocked.has("corn") and g.grid_size == 4 and g.has("sprinkler"), "perks carry over into the new run")
+	check(g.coins == 100.0, "Nest Egg starts the run with 100 coins")
+	check(g.selected_crop == "carrot", "after rebirth the best crop you can afford to fill the farm is selected (%s)" % g.selected_crop)
+
+	# Farm Manager buys mastery on its own
+	g.golden_seeds += 60
+	check(g.buy_perk("auto_mastery"), "buy Farm Manager")
+	g.fill_empty()
+	g.coins = 1e7
+	g.step(1.0)
+	check(g.mastery_level("carrot") > 1 and g.coins >= 0.4e7, "Farm Manager spends up to half the coins on mastery")
 
 	check(g.fmt(1234.0) == "1.23K" and g.fmt(5.6e9) == "5.60B", "number formatting")
 

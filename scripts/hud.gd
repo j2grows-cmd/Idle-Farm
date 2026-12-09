@@ -32,6 +32,7 @@ var boost_chip: PanelContainer
 var boost_lbl: Label
 var seed_box: HBoxContainer
 var seed_cost_labels := {}
+var seed_level_labels := {}
 var nav_buttons := {}
 var nav_dots := {}
 var sheet: PanelContainer
@@ -48,6 +49,7 @@ var refresh_t := 0.0
 var confirm_until := {}
 var coin_tex: Texture2D
 var gem_tex: Texture2D
+var seed_tex: Texture2D
 
 
 # ================================================================ small drawn icons
@@ -183,6 +185,7 @@ func _ready() -> void:
 	theme = _make_theme()
 	coin_tex = _make_tex("coin", 28)
 	gem_tex = _make_tex("gem", 28)
+	seed_tex = _make_tex("seed", 28)
 	_compute_insets()
 	_build_layout()
 	_build_sheet()
@@ -191,6 +194,11 @@ func _ready() -> void:
 	get_viewport().size_changed.connect(_fit_width)
 	Game.state_changed.connect(_on_state_changed)
 	Game.toast.connect(show_toast)
+	Game.goal_ready.connect(func(gid: String) -> void:
+		for g in Game.GOALS:
+			if g["id"] == gid:
+				show_toast("Goal complete: %s! Claim it in Goals." % g["text"])
+				Audio.play("unlock", -3.0))
 	Monetization.ad_requested.connect(_on_ad_requested)
 	_rebuild_seed_bar()
 	_refresh()
@@ -299,6 +307,12 @@ func _make_tex(kind: String, s: int) -> Texture2D:
 				col = Color("e5a233") if d > r * 0.74 else Color("f8cf55")
 				if absf(p.x) < r * 0.13 and absf(p.y) < r * 0.42:
 					col = Color("e5a233")
+				col.a = a
+			elif kind == "seed":
+				var e := Vector2(p.x / (r * 0.62), (p.y - r * 0.1) / (r * (0.62 if p.y > r * 0.1 else 1.0)))
+				var a := clampf((1.0 - e.length()) * r * 0.6, 0.0, 1.0)
+				# darker body so it reads on the gold perk buttons
+				col = Color("ffe08a") if p.x < -r * 0.15 and p.y < 0.0 else Color("a8661a")
 				col.a = a
 			else:
 				var q := absf(p.x) / (r * 0.95) + absf(p.y + r * 0.1) / (r * 0.95)
@@ -421,10 +435,11 @@ func _build_nav() -> Control:
 	var nav := HBoxContainer.new()
 	nav.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	nav.add_theme_constant_override("separation", 8)
-	var tabs := [["upgrades", "Upgrades", C_GREEN], ["land", "Land", C_EARTH], ["rebirth", "Rebirth", C_GOLD], ["shop", "Shop", C_PINK]]
+	var tabs := [["crops", "Crops", C_GREEN], ["farm", "Farm", C_EARTH], ["goals", "Goals", C_SKY],
+		["rebirth", "Rebirth", C_GOLD], ["shop", "Shop", C_PINK]]
 	for t in tabs:
 		var id: String = t[0]
-		var b := _button(t[1], t[2], 22)
+		var b := _button(t[1], t[2], 20)
 		b.custom_minimum_size = Vector2(0, NAV_H)
 		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		b.pressed.connect(func() -> void: toggle_tab(id))
@@ -506,6 +521,7 @@ func _rebuild_seed_bar() -> void:
 	for ch in seed_box.get_children():
 		ch.queue_free()
 	seed_cost_labels.clear()
+	seed_level_labels.clear()
 	var shown_locked := false
 	for c in Game.CROPS:
 		var id: String = c["id"]
@@ -546,7 +562,7 @@ func _seed_card(c: Dictionary, is_unlocked: bool) -> Button:
 	vb.add_child(name_lbl)
 	var info: String
 	if is_unlocked:
-		info = "%s  ·  %ss" % [Game.fmt(c["seed"]), _short_time(Game.grow_time(id))]
+		info = "Lv %d  ·  %ss" % [Game.mastery_level(id), _short_time(Game.grow_time(id))]
 	else:
 		info = "Unlock " + Game.fmt(c["unlock"])
 	var cost_lbl := _label(info, 15, C_SUB)
@@ -554,6 +570,8 @@ func _seed_card(c: Dictionary, is_unlocked: bool) -> Button:
 	vb.add_child(cost_lbl)
 	if not is_unlocked:
 		seed_cost_labels[id] = cost_lbl
+	else:
+		seed_level_labels[id] = cost_lbl
 	btn.pressed.connect(_on_seed_pressed.bind(id))
 	return btn
 
@@ -627,12 +645,15 @@ func _rebuild_sheet() -> void:
 		ch.queue_free()
 	refreshers.clear()
 	match current_tab:
-		"upgrades":
-			sheet_title.text = "Upgrades"
-			_build_upgrades()
-		"land":
-			sheet_title.text = "Land"
-			_build_land()
+		"crops":
+			sheet_title.text = "Crops"
+			_build_crops()
+		"farm":
+			sheet_title.text = "Farm"
+			_build_farm()
+		"goals":
+			sheet_title.text = "Goals"
+			_build_goals()
 		"rebirth":
 			sheet_title.text = "Rebirth"
 			_build_rebirth()
@@ -649,7 +670,9 @@ func _row(icon_kind: String, title: String, desc: String, btn_color: Color = C_G
 	var hb := HBoxContainer.new()
 	hb.add_theme_constant_override("separation", 12)
 	panel.add_child(hb)
-	if icon_kind != "":
+	if icon_kind.begins_with("crop:"):
+		hb.add_child(CropIcon.new(icon_kind.substr(5), Vector2(64, 54)))
+	elif icon_kind != "":
 		hb.add_child(Icon.new(icon_kind, 54))
 	var vb := VBoxContainer.new()
 	vb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -692,6 +715,80 @@ func _price(btn: Button, amount: float, gems: bool = false) -> void:
 	btn.text = str(int(amount)) if gems else Game.fmt(amount)
 
 
+var buy_amount := 1  # 1, 10 or -1 for "Max"
+
+
+func _build_crops() -> void:
+	_info_card([["Crop Mastery", 22],
+		["Each level adds +25% to that crop's value. Levels 10, 25, 50, 100, 150... double it. Costs rise 15% per level, so when progress slows down, it's time to Rebirth.", 16, C_SUB]])
+	var bar := HBoxContainer.new()
+	bar.add_theme_constant_override("separation", 8)
+	var amt_buttons := []
+	for spec in [[1, "Buy x1"], [10, "Buy x10"], [-1, "Buy Max"]]:
+		var amount: int = spec[0]
+		var b := _button(spec[1], C_GREY, 19)
+		b.custom_minimum_size = Vector2(0, 52)
+		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		b.mouse_filter = Control.MOUSE_FILTER_PASS
+		b.pressed.connect(func() -> void:
+			buy_amount = amount
+			Audio.play("click")
+			_refresh())
+		bar.add_child(b)
+		amt_buttons.append([amount, b])
+	sheet_list.add_child(bar)
+	refreshers.append(func() -> void:
+		for pair in amt_buttons:
+			var b: Button = pair[1]
+			var on: bool = pair[0] == buy_amount
+			if b.get_meta("on", null) != on:
+				b.set_meta("on", on)
+				_style_button(b, C_GREEN if on else C_GREY, 19))
+
+	for c in Game.CROPS:
+		var id: String = c["id"]
+		if not Game.unlocked.has(id):
+			var lock := _row("crop:" + id, "Unlock " + str(c["name"]),
+				"Sells for %s and grows in %ss." % [Game.fmt(float(c["value"]) * Game.base_income_mult()), _short_time(Game.grow_time(id))], C_EARTH)
+			var lb: Button = lock["btn"]
+			lb.pressed.connect(func() -> void: _on_seed_pressed(id))
+			var unlock_cost: float = c["unlock"]
+			refreshers.append(func() -> void:
+				_price(lb, unlock_cost)
+				lb.disabled = Game.coins < unlock_cost)
+			break
+		var r := _row("crop:" + id, "", "")
+		var btn: Button = r["btn"]
+		var title: Label = r["title"]
+		var desc: Label = r["desc"]
+		btn.pressed.connect(func() -> void:
+			var want := buy_amount if buy_amount > 0 else 100000
+			var got := Game.buy_mastery(id, want)
+			if got > 0:
+				Audio.play("coin")
+				_pop(btn)
+			else:
+				Audio.play("error"))
+		refreshers.append(func() -> void:
+			var lv := Game.mastery_level(id)
+			title.text = "%s  ·  Lv %d" % [Game.crop(id)["name"], lv]
+			desc.text = "Sells for %s  ·  x2 at Lv %d" % [Game.fmt(Game.base_value(id)), Game.next_milestone(lv)]
+			var n := buy_amount
+			if n < 0:
+				n = maxi(1, Game.mastery_affordable(id))
+			var cost := Game.mastery_cost(id, n)
+			_price(btn, cost)
+			if buy_amount != 1:
+				btn.text += "  x%d" % n
+			btn.disabled = Game.coins < cost)
+
+
+func _build_farm() -> void:
+	_build_land()
+	_section("Upgrades")
+	_build_upgrades()
+
+
 func _build_upgrades() -> void:
 	for u in Game.UPGRADES:
 		var r := _row(u["icon"], u["name"], u["desc"])
@@ -720,41 +817,90 @@ func _build_upgrades() -> void:
 
 func _build_land() -> void:
 	var n := Game.grid_size
-	_info_card([["Your farm is %dx%d" % [n, n], 26], ["%d plots of soil" % (n * n), 18, C_SUB]])
 	if n >= Game.MAX_GRID:
-		_info_card([["Maximum size reached!", 22], ["Rebirth to earn Golden Seeds and grow an even richer empire.", 17, C_SUB]])
+		_info_card([["Your farm is %dx%d, the biggest it gets!" % [n, n], 22],
+			["Keep growing with Crop Mastery and Rebirth.", 17, C_SUB]])
 		return
 	var r := _row("land", "Expand to %dx%d" % [n + 1, n + 1],
-		"Adds %d new plots. You can also tap the glowing outline next to your farm." % (2 * n + 1), C_EARTH)
+		"Your farm is %dx%d. Adds %d new plots; you can also tap the glowing outline next to your farm." % [n, n, 2 * n + 1], C_EARTH)
 	var btn: Button = r["btn"]
 	btn.pressed.connect(func() -> void: Audio.play("expand" if Game.expand_land() else "error"))
 	refreshers.append(func() -> void:
 		var cost := Game.expansion_cost()
 		_price(btn, cost)
 		btn.disabled = Game.coins < cost)
-	if n + 1 < Game.MAX_GRID:
-		_section("Coming up")
-		for k in range(n + 1, Game.MAX_GRID):
-			var l := _label("%dx%d farm  ·  %s coins" % [k + 1, k + 1, Game.fmt(Game.LAND_COSTS[k - Game.MIN_GRID])], 18, C_SUB)
-			sheet_list.add_child(l)
+
+
+const GOAL_ICONS := {"harvests": "crop:wheat", "automation": "bot", "land": "land", "crops": "crop:carrot",
+	"mastery": "bolt", "earned": "coin", "lucky": "clover", "rebirths": "cycle", "seeds": "seed"}
+
+func _build_goals() -> void:
+	var claimed := Game.goals_claimed.size()
+	_info_card([["%d of %d goals complete" % [claimed, Game.GOALS.size()], 22],
+		["Claimed goals give gems and a permanent income bonus that survives Rebirth. Current bonus: +%d%%." % int(round((Game.goal_mult() - 1.0) * 100.0)), 16, C_SUB]])
+	# ready to claim first, then in progress, then done
+	var ordered: Array = []
+	for g in Game.GOALS:
+		var rank := 1
+		if Game.goals_claimed.has(g["id"]):
+			rank = 2
+		elif Game.goal_complete(g):
+			rank = 0
+		ordered.append([rank, ordered.size(), g])
+	ordered.sort_custom(func(a: Array, b: Array) -> bool: return a[0] < b[0] or (a[0] == b[0] and a[1] < b[1]))
+	var shown_in_progress := {}
+	for item in ordered:
+		var g: Dictionary = item[2]
+		var rank: int = item[0]
+		# only the next goal of each kind is shown while in progress
+		if rank == 1:
+			if shown_in_progress.has(g["stat"]):
+				continue
+			shown_in_progress[g["stat"]] = true
+		var reward := "+%d gems  ·  +%d%% income" % [g["gems"], int(round(float(g["bonus"]) * 100.0))]
+		var r := _row(GOAL_ICONS.get(g["stat"], "sun"), g["text"], reward, C_SKY)
+		var btn: Button = r["btn"]
+		var desc: Label = r["desc"]
+		var gid: String = g["id"]
+		if rank == 2:
+			btn.text = "Done"
+			btn.disabled = true
+			(r["panel"] as Control).modulate = Color(1, 1, 1, 0.6)
+			continue
+		btn.text = "Claim"
+		btn.disabled = rank != 0
+		btn.pressed.connect(func() -> void:
+			if Game.claim_goal(gid):
+				Audio.play("reward")
+				show_toast("+%d gems!" % g["gems"]))
+		if rank == 1:
+			var target: float = g["target"]
+			refreshers.append(func() -> void:
+				var v := minf(Game.goal_value(g["stat"]), target)
+				desc.text = "%s / %s  ·  %s" % [Game.fmt(v), Game.fmt(target), reward])
 
 
 func _build_rebirth() -> void:
-	var gs := Game.golden_seeds
-	_info_card([
-		["%d Golden Seeds" % gs, 26, Color("a8741a")],
-		["Each seed adds +10%% to all income forever. Current bonus: +%d%%." % (gs * 10), 17, C_TEXT],
-		["Rebirths so far: %d" % Game.prestige_count, 17, C_SUB],
-	])
+	var head := PanelContainer.new()
+	head.mouse_filter = Control.MOUSE_FILTER_PASS
+	head.add_theme_stylebox_override("panel", _sb(Color("fff1c7"), 20, Color("f2d27a"), 16))
+	var hv := VBoxContainer.new()
+	head.add_child(hv)
+	var owned := _label("", 26, Color("a8741a"))
+	var bonus := _label("", 17, C_TEXT)
+	bonus.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	hv.add_child(owned)
+	hv.add_child(bonus)
+	sheet_list.add_child(head)
+
 	var r := _row("seed", "Sell the Farm", "", C_GOLD)
 	var btn: Button = r["btn"]
 	var desc: Label = r["desc"]
 	btn.text = "Rebirth"
 	var bar := ProgressBar.new()
-	bar.custom_minimum_size = Vector2(0, 26)
+	bar.custom_minimum_size = Vector2(0, 22)
 	bar.show_percentage = false
 	sheet_list.add_child(bar)
-	_info_card([["Rebirth resets coins, land, crops and upgrades. You keep Golden Seeds and gems.", 17, C_SUB]])
 	btn.pressed.connect(func() -> void:
 		if Game.prestige_gain() > 0 and _confirm("rebirth", btn, "Confirm?"):
 			Game.do_prestige()
@@ -763,14 +909,46 @@ func _build_rebirth() -> void:
 		else:
 			Audio.play("click"))
 	refreshers.append(func() -> void:
+		var gs := Game.golden_seeds
 		var gain := Game.prestige_gain()
-		bar.value = clampf(Game.run_earned / Game.PRESTIGE_MIN * 100.0, 0.0, 100.0)
-		bar.visible = gain == 0
+		owned.text = "%s Golden Seeds" % Game.fmt(gs)
+		bonus.text = "Income x%s from seeds (+10%% each). %s ready to spend in the Seed Vault." % [Game.fmt(Game.seed_mult()), Game.fmt(Game.seeds_available())]
+		var prev := pow(float(gs + gain), 3.0) * Game.SEED_DIVISOR
+		var nxt := Game.next_seed_at()
+		bar.value = clampf((Game.total_earned - prev) / maxf(nxt - prev, 1.0) * 100.0, 0.0, 100.0)
 		if gain > 0:
-			desc.text = "Earned this run: %s. Rebirth now for +%d Golden Seeds (+%d%% income)." % [Game.fmt(Game.run_earned), gain, gain * 10]
+			var tip := " That doubles your seeds!" if gain >= maxi(gs, 1) else " Tip: waiting until this doubles your seeds is usually worth it."
+			desc.text = "Rebirth now for +%s Golden Seeds (income x%s).%s" % [Game.fmt(gain), Game.fmt(1.0 + Game.SEED_BONUS * (gs + gain)), tip]
 		else:
-			desc.text = "Earn %s coins this run to rebirth. Progress: %s / %s." % [Game.fmt(Game.PRESTIGE_MIN), Game.fmt(Game.run_earned), Game.fmt(Game.PRESTIGE_MIN)]
+			desc.text = "Seeds come from lifetime earnings. Next seed at %s earned (now %s)." % [Game.fmt(nxt), Game.fmt(Game.total_earned)]
 		btn.disabled = gain == 0)
+	_info_card([["Rebirth resets coins, land, crops, upgrades and Mastery. You keep Golden Seeds, Seed Vault perks, goals and gems.", 16, C_SUB]])
+
+	_section("Seed Vault (permanent perks)")
+	for p in Game.PERKS:
+		var pr := _row(p["icon"], p["name"], p["desc"], C_GOLD)
+		var pb: Button = pr["btn"]
+		var pt: Label = pr["title"]
+		var pid: String = p["id"]
+		var def: Dictionary = p
+		pb.pressed.connect(func() -> void:
+			if Game.buy_perk(pid):
+				Audio.play("unlock")
+				_pop(pb)
+			else:
+				Audio.play("error"))
+		refreshers.append(func() -> void:
+			var lv := Game.perk(pid)
+			pt.text = str(def["name"]) + ("  Lv %d" % lv if int(def["max"]) != 1 and lv > 0 else "")
+			if Game.perk_maxed(def):
+				pb.icon = null
+				pb.text = "Owned" if int(def["max"]) == 1 else "Max"
+				pb.disabled = true
+			else:
+				var cost := Game.perk_cost(def)
+				pb.icon = seed_tex
+				pb.text = Game.fmt(cost)
+				pb.disabled = Game.seeds_available() < cost)
 
 
 func _build_shop() -> void:
@@ -1029,19 +1207,30 @@ func _refresh() -> void:
 	if boost_left > 0.0:
 		boost_lbl.text = "2x Earnings  " + Game.fmt_time(boost_left)
 
+	for id in seed_level_labels:
+		(seed_level_labels[id] as Label).text = "Lv %d  ·  %ss" % [Game.mastery_level(id), _short_time(Game.grow_time(id))]
 	for id in seed_cost_labels:
 		var l: Label = seed_cost_labels[id]
 		var afford := Game.coins >= float(Game.crop(id)["unlock"])
 		l.add_theme_color_override("font_color", C_GREEN.darkened(0.15) if afford else C_SUB)
 
-	var any_upgrade := false
+	var farm_dot := Game.grid_size < Game.MAX_GRID and Game.coins >= Game.expansion_cost()
 	for u in Game.UPGRADES:
-		if not Game.upgrade_maxed(u) and Game.coins >= Game.upgrade_cost(u):
-			any_upgrade = true
+		if not farm_dot and not Game.upgrade_maxed(u) and Game.coins >= Game.upgrade_cost(u):
+			farm_dot = true
+	var nxt := Game.next_locked_crop()
+	var crops_dot := not nxt.is_empty() and Game.coins >= float(nxt["unlock"])
+	if not crops_dot and Game.coins >= Game.mastery_cost(Game.selected_crop) * 5.0:
+		crops_dot = true
+	var perk_dot := false
+	for p in Game.PERKS:
+		if not Game.perk_maxed(p) and Game.seeds_available() >= Game.perk_cost(p):
+			perk_dot = true
 			break
-	nav_dots["upgrades"].visible = any_upgrade
-	nav_dots["land"].visible = Game.grid_size < Game.MAX_GRID and Game.coins >= Game.expansion_cost()
-	nav_dots["rebirth"].visible = Game.prestige_gain() > 0
+	nav_dots["crops"].visible = crops_dot
+	nav_dots["farm"].visible = farm_dot
+	nav_dots["goals"].visible = Game.goals_ready() > 0
+	nav_dots["rebirth"].visible = perk_dot or Game.prestige_gain() >= maxi(1, Game.golden_seeds)
 	nav_dots["shop"].visible = Game.ad_cooldown_until <= Game.now()
 
 	for f in refreshers:
