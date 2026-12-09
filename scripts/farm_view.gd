@@ -52,6 +52,7 @@ func _ready() -> void:
 	Game.state_changed.connect(_on_state_changed)
 	_on_state_changed()
 	fit_camera(false)
+	get_viewport().size_changed.connect(func() -> void: fit_camera(false))
 
 
 func _on_state_changed() -> void:
@@ -86,7 +87,11 @@ func screen_to_tile(p: Vector2) -> Vector2i:
 func fit_camera(animate: bool) -> void:
 	var n := float(Game.grid_size)
 	var vp := get_viewport_rect().size
-	var z := clampf(vp.x * 0.96 / ((n + 2.2) * TW), MIN_ZOOM, 1.3)
+	# Fit the island to the width, and to the height left between the HUD bars
+	# (matters on wide screens such as iPads and desktop browsers).
+	var fit_w := vp.x * 0.96 / ((n + 2.2) * TW)
+	var fit_h := maxf(vp.y - 470.0, 200.0) / ((n + 3.6) * TH + ISLAND_H + 60.0)
+	var z := clampf(minf(fit_w, fit_h), MIN_ZOOM, 1.3)
 	# The HUD covers more of the bottom than the top, so aim slightly below center.
 	var target := iso((n - 1.0) * 0.5, (n - 1.0) * 0.5) + Vector2(0, 80.0 / z)
 	if animate:

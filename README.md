@@ -49,7 +49,7 @@ To make them real, install an iOS ads plugin (such as an AdMob plugin for Godot 
 
 ```
 project.godot          Portrait 720x1280 base resolution, Mobile renderer
-export_presets.cfg     iOS export preset (exports an Xcode project)
+export_presets.cfg     iOS (Xcode project) and Web export presets
 scenes/main.tscn       Entry scene
 scripts/
   game.gd              Autoload "Game": economy, automation, offline, prestige, save/load
@@ -64,6 +64,10 @@ assets/icon_1024.png   App icon
 assets/audio/sfx/      Sound effects (.wav)
 assets/audio/music/    Background music loop (.ogg)
 tools/make_audio.py    Synthesizes all the audio (Python + numpy + ffmpeg)
+tools/setup_godot.sh   Installs Godot 4.3 + web template (used by Codespaces)
+tools/web.sh           Builds the web version and serves it on port 8060
+tools/serve_web.py     Small static server for the web build
+.devcontainer/         GitHub Codespaces configuration
 tests/smoke_test.gd    Headless logic test
 tests/screenshot.gd    Renders screenshots of sample game states
 ```
@@ -81,6 +85,34 @@ Run the logic tests from the project folder:
 ```bash
 godot --headless --path . -s tests/smoke_test.gd
 ```
+
+## Playing in GitHub Codespaces (in your browser)
+
+The repo includes a dev container that builds a web version of the game and serves it, so you can play without installing anything.
+
+1. On the repo page on GitHub, click **Code > Codespaces > Create codespace on** your branch.
+   Or use this link: https://codespaces.new/j2grows-cmd/Idle-Farm
+2. Wait for setup. The first start downloads Godot 4.3 and its web export template, which takes a minute or two.
+3. A terminal opens and runs `bash tools/web.sh`, which builds the game and starts a server on port **8060**. Your browser should open the game in a new tab. If it doesn't, open the **Ports** tab and click the globe icon next to port 8060.
+4. Click once inside the game to enable sound (browsers block audio until you interact with the page).
+
+**After changing code:** press **Ctrl+C** in that terminal, then run `bash tools/web.sh` again and refresh the game tab.
+
+**Phone-sized view:** open your browser's developer tools and turn on device emulation (Chrome: Ctrl+Shift+M or Cmd+Shift+M) to see the game as it looks on an iPhone. On a wide window the UI stays phone-width in the middle.
+
+**Play it on your phone:** in the **Ports** tab, right-click port 8060 and set **Port Visibility** to **Public**, then open the forwarded URL on your phone. Anyone with that link can open it while your Codespace is running.
+
+Other useful commands in the Codespace terminal:
+
+```bash
+bash tools/web.sh --build
+```
+
+```bash
+godot --headless --path . -s tests/smoke_test.gd
+```
+
+The web build uses Godot's single-threaded web export, so it doesn't need special server headers. Progress is saved in the browser's storage, separately from the iOS app. The Godot editor itself isn't available in Codespaces because there's no screen; use it on your own computer.
 
 ## Building for iOS
 

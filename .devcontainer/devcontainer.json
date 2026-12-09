@@ -1,0 +1,28 @@
+{
+  "name": "Idle Acres (Godot 4.3)",
+  "image": "mcr.microsoft.com/devcontainers/python:1-3.12-bookworm",
+  "hostRequirements": {
+    "cpus": 2
+  },
+  "remoteEnv": {
+    "PATH": "${containerEnv:PATH}:/home/vscode/.local/bin"
+  },
+  "postCreateCommand": "bash tools/setup_godot.sh",
+  "postAttachCommand": "bash tools/web.sh",
+  "forwardPorts": [
+    8060
+  ],
+  "portsAttributes": {
+    "8060": {
+      "label": "Idle Acres (play in browser)",
+      "onAutoForward": "openBrowser"
+    }
+  },
+  "customizations": {
+    "vscode": {
+      "extensions": [
+        "geequlim.godot-tools"
+      ]
+    }
+  }
+}

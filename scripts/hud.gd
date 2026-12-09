@@ -19,6 +19,7 @@ const C_RED := Color("e8786c")
 const NAV_H := 84.0
 
 var farm: Node2D
+var margin: MarginContainer
 
 var inset_top := 0.0
 var inset_bottom := 0.0
@@ -186,6 +187,8 @@ func _ready() -> void:
 	_build_layout()
 	_build_sheet()
 	_build_toast()
+	_fit_width()
+	get_viewport().size_changed.connect(_fit_width)
 	Game.state_changed.connect(_on_state_changed)
 	Game.toast.connect(show_toast)
 	Monetization.ad_requested.connect(_on_ad_requested)
@@ -193,6 +196,15 @@ func _ready() -> void:
 	_refresh()
 	if not Game.pending_offline.is_empty():
 		_show_offline.call_deferred()
+
+
+## Keeps the UI phone-width and centered on wide screens (iPad, desktop browser).
+func _fit_width() -> void:
+	var side := maxf(12.0, (get_viewport_rect().size.x - 760.0) * 0.5)
+	margin.add_theme_constant_override("margin_left", int(side))
+	margin.add_theme_constant_override("margin_right", int(side))
+	sheet.offset_left = side
+	sheet.offset_right = -side
 
 
 func _compute_insets() -> void:
@@ -302,7 +314,7 @@ func _make_tex(kind: String, s: int) -> Texture2D:
 # ================================================================ layout
 
 func _build_layout() -> void:
-	var margin := MarginContainer.new()
+	margin = MarginContainer.new()
 	margin.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	margin.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	margin.add_theme_constant_override("margin_left", 12)
