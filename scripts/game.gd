@@ -73,6 +73,16 @@ const UPGRADES := [
 		"desc": "+2 hours of offline earnings per level (base 2 hours)."},
 ]
 
+# Clock-change protection. The game asks a web server for the real time (from the
+# HTTP "Date" header) at launch and on resume, and uses it instead of the device
+# clock when they disagree. Offline it falls back to the device clock, but never
+# pays for time before the latest moment it has already seen (see _last_seen).
+# Use your own server here if you have one; the web build always asks the site it
+# was loaded from. Leave empty to turn the check off.
+const TIME_SYNC_URL := "https://www.apple.com/"
+const TIME_SYNC_TIMEOUT := 4.0
+const TIME_SYNC_IN_EDITOR := false   # editor runs, tests and the simulator skip it
+
 # Daily login rewards: a 7-day cycle. "coins" is seconds of current income
 # (at least "min"), "boost" is minutes of 2x earnings. Missing a day restarts at day 1.
 const DAILY_REWARDS := [
@@ -182,7 +192,7 @@ var selected_crop := "wheat"
 var run_earned := 0.0
 var total_earned := 0.0
 var prestige_count := 0
-var boost_until := 0.0
+var boost_left := 0.0           # seconds of 2x boost left; counts down only while playing
 var ad_cooldown_until := 0.0
 ## Set on load when the farm worked while the app was closed: {"secs": float, "earned": float}.
 var pending_offline := {}
@@ -191,6 +201,13 @@ var _recent: Array = []
 var _save_timer := 0.0
 var _tick_timer := 0.0
 var _paused_at := 0.0
+var time_offset := 0.0         # trusted time minus device time, once synced
+var time_trusted := false      # true after a successful sync this session
+var _last_seen := 0.0          # latest clock() ever saved: offline time is counted from here
+var _offline_from := -1.0      # clock() when the game stopped, waiting to be settled
+var _offline_device_now := 0.0 # device time when the game came back
+var _sync: HTTPRequest
+var _sync_started := 0
 var _crop_by_id := {}
 var _goal_bonus := 0.0
 var _rng := RandomNumberGenerator.new()
@@ -203,7 +220,11 @@ func _ready() -> void:
 	_reset_tiles()
 	load_game()
 	_recalc_goal_bonus()
-	_update_festival()
+	_sync = HTTPRequest.new()
+	_sync.timeout = TIME_SYNC_TIMEOUT
+	_sync.request_completed.connect(_on_time_sync)
+	add_child(_sync)
+	_sync_then_settle()
 
 
 # ---------------------------------------------------------------- helpers
@@ -212,8 +233,10 @@ static func now() -> float:
 	return Time.get_unix_time_from_system()
 
 
+## The game's clock: device time corrected by the last trusted sync.
+## (Tests and the simulator can drive it with time_override.)
 func clock() -> float:
-	return time_override if time_override >= 0.0 else now()
+	return time_override if time_override >= 0.0 else now() + time_offset
 
 
 static func fmt(n: float) -> String:
@@ -284,7 +307,7 @@ func perk(id: String) -> int:
 
 
 func boost_active() -> bool:
-	return clock() < boost_until
+	return boost_left > 0.0
 
 
 func is_automated() -> bool:
@@ -460,7 +483,7 @@ func spend_gems(n: int) -> bool:
 
 
 func add_boost(minutes: float) -> void:
-	boost_until = maxf(boost_until, clock()) + minutes * 60.0
+	boost_left += minutes * 60.0
 	state_changed.emit()
 	save_game()
 
@@ -811,7 +834,7 @@ func _grant(r: Dictionary) -> void:
 		add_coins(c, false)
 	gems += int(r["gems"])
 	if float(r["boost"]) > 0.0:
-		boost_until = maxf(boost_until, clock()) + float(r["boost"]) * 60.0
+		boost_left += float(r["boost"]) * 60.0
 	coins_changed.emit()
 
 
@@ -962,6 +985,8 @@ func _process(delta: float) -> void:
 ## Advances the farm by `delta` seconds. Split out from _process so tests and
 ## the balance simulator can fast-forward time.
 func step(delta: float) -> void:
+	if boost_left > 0.0:
+		boost_left = maxf(0.0, boost_left - delta)
 	var sprink := has("sprinkler")
 	var harv := has("harvester")
 	var sm := speed_mult()
@@ -1086,16 +1111,77 @@ func _notification(what: int) -> void:
 		NOTIFICATION_WM_CLOSE_REQUEST, NOTIFICATION_APPLICATION_FOCUS_OUT:
 			save_game()
 		NOTIFICATION_APPLICATION_PAUSED:
-			_paused_at = now()
 			save_game()
+			_paused_at = _last_seen
 		NOTIFICATION_APPLICATION_RESUMED:
 			if _paused_at > 0.0:
-				var away := now() - _paused_at
+				_offline_from = _paused_at
 				_paused_at = 0.0
-				if away > 30.0:
-					var earned := apply_offline(away)
-					pending_offline = {"secs": away, "earned": earned}
-					state_changed.emit()
+				_sync_then_settle()
+
+
+# ---------------------------------------------------------------- trusted time
+
+## Works out how long the game was away, after checking the time online.
+func _sync_then_settle() -> void:
+	_offline_device_now = now()
+	var url := TIME_SYNC_URL
+	if OS.has_feature("web"):
+		url = str(JavaScriptBridge.eval("location.origin + location.pathname", true))
+	if url == "" or (OS.has_feature("editor") and not TIME_SYNC_IN_EDITOR) or _sync.get_http_client_status() != HTTPClient.STATUS_DISCONNECTED:
+		_settle_offline()
+		return
+	_sync_started = Time.get_ticks_msec()
+	if _sync.request(url, ["Cache-Control: no-cache"], HTTPClient.METHOD_HEAD) != OK:
+		_settle_offline()
+
+
+func _on_time_sync(result: int, _code: int, headers: PackedStringArray, _body: PackedByteArray) -> void:
+	if result == HTTPRequest.RESULT_SUCCESS:
+		for h in headers:
+			if h.to_lower().begins_with("date:"):
+				var server := parse_http_date(h.substr(5).strip_edges())
+				if server > 0.0:
+					# the header was sent about half a round trip ago
+					var rtt := (Time.get_ticks_msec() - _sync_started) / 1000.0
+					var device_now := now()
+					time_offset = server + rtt * 0.5 - device_now
+					if absf(time_offset) < 5.0:
+						time_offset = 0.0
+					elif absf(time_offset) > 300.0:
+						toast.emit("Your device clock is off, so the farm is using internet time.")
+					time_trusted = true
+				break
+	_settle_offline()
+
+
+## Parses an HTTP date such as "Tue, 09 Dec 2026 05:50:00 GMT" into Unix time (0 if invalid).
+static func parse_http_date(text: String) -> float:
+	var parts := text.split(" ", false)
+	if parts.size() < 5:
+		return 0.0
+	var month := ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"].find(parts[2]) + 1
+	var hms := parts[4].split(":")
+	if month <= 0 or hms.size() != 3:
+		return 0.0
+	return float(Time.get_unix_time_from_datetime_dict({"year": int(parts[3]), "month": month, "day": int(parts[1]),
+		"hour": int(hms[0]), "minute": int(hms[1]), "second": int(hms[2])}))
+
+
+## Pays offline earnings for the time since the game last ran. Time is counted
+## from the latest moment ever seen, so setting the clock back pays nothing and
+## setting it forward and back again can't be repeated.
+func _settle_offline() -> void:
+	_update_festival()
+	if _offline_from < 0.0:
+		return
+	var back := _offline_device_now + time_offset
+	var away := back - _offline_from
+	_offline_from = -1.0
+	if away > 30.0:
+		var earned := apply_offline(away)
+		pending_offline = {"secs": away, "earned": earned}
+		state_changed.emit()
 
 
 # ---------------------------------------------------------------- save / load
@@ -1119,16 +1205,22 @@ func save_game() -> void:
 		"run": run_earned,
 		"total": total_earned,
 		"pc": prestige_count,
-		"boost": boost_until,
+		"boost_left": boost_left,
 		"adcd": ad_cooldown_until,
 		"daily_day": daily_day,
 		"daily_streak": daily_streak,
 		"fest": festival,
-		"time": now(),
+		"time": _remember_time(),
 	}
 	var f := FileAccess.open(SAVE_PATH, FileAccess.WRITE)
 	if f:
 		f.store_string(JSON.stringify(data))
+
+
+## The save's timestamp only ever moves forward.
+func _remember_time() -> float:
+	_last_seen = maxf(_last_seen, clock())
+	return _last_seen
 
 
 static func _int_dict(v) -> Dictionary:
@@ -1153,7 +1245,8 @@ func load_game() -> void:
 	run_earned = float(d.get("run", 0.0))
 	total_earned = float(d.get("total", 0.0))
 	prestige_count = int(d.get("pc", 0))
-	boost_until = float(d.get("boost", 0.0))
+	# older saves stored when the boost ends
+	boost_left = float(d.get("boost_left", maxf(0.0, float(d.get("boost", 0.0)) - now())))
 	ad_cooldown_until = float(d.get("adcd", 0.0))
 	daily_day = int(d.get("daily_day", -1))
 	daily_streak = int(d.get("daily_streak", 0))
@@ -1197,10 +1290,9 @@ func load_game() -> void:
 				"l": last if _crop_by_id.has(last) else "",
 			}
 	_recalc_goal_bonus()
-	var away := now() - float(d.get("time", now()))
-	if away > 30.0:
-		var earned := apply_offline(away)
-		pending_offline = {"secs": away, "earned": earned}
+	# offline earnings are settled once the time has been checked (_settle_offline)
+	_last_seen = float(d.get("time", 0.0))
+	_offline_from = _last_seen if _last_seen > 0.0 else -1.0
 
 
 func reset_progress() -> void:
@@ -1227,7 +1319,9 @@ func reset_progress() -> void:
 	run_earned = 0.0
 	total_earned = 0.0
 	prestige_count = 0
-	boost_until = 0.0
+	boost_left = 0.0
+	_last_seen = 0.0
+	_offline_from = -1.0
 	ad_cooldown_until = 0.0
 	_recent.clear()
 	state_changed.emit()

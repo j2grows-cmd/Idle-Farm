@@ -179,6 +179,20 @@ To tweak the generated sounds, edit `tools/make_audio.py` (each effect is one sm
 python3 tools/make_audio.py
 ```
 
+## Clock-change protection
+
+Players can try to skip ahead by changing the device's clock. The game does three things about it (see the top of `scripts/game.gd`):
+
+1. **It checks the time online.** At launch and whenever the app comes back to the foreground, it reads the time from a web server's `Date` header. That's `TIME_SYNC_URL`; the web build asks the site it was loaded from. If the device clock disagrees, the game uses the server's time. Offline earnings, daily rewards and festivals all follow it, so changing the clock does nothing while the phone is online.
+2. **It counts offline time from the furthest time it has seen.** The save keeps the latest time the game has ever seen. Without internet (e.g. airplane mode), moving the clock forward can pay at most one offline cap. Moving it back pays nothing until real time passes that point, so the trick can't be repeated. Each daily reward can only be claimed once per calendar day.
+3. **Boosts count down by play time**, not by the clock, so turning the clock back can't stretch them.
+
+Notes:
+
+- The default URL is Apple's homepage, used only for its `Date` header. If you have your own server, use it instead.
+- The check is skipped when running from the editor, in tests and in the simulator (set `TIME_SYNC_IN_EDITOR` to try it there). Set `TIME_SYNC_URL` to `""` to turn it off.
+- A determined player can still cheat offline, because without a trusted clock the phone is the only source of time. If you add leaderboards or anything competitive, keep the progress on a server and work out offline earnings there.
+
 ## Tuning the balance
 
 All the numbers are at the top of `scripts/game.gd`:

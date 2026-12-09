@@ -163,6 +163,35 @@ func _initialize() -> void:
 	check(g.festival.get("crop", "") == fc and int(g.festival["won"]) == 2, "festival progress is saved")
 	g.time_override = -1.0
 
+	# clock-change protection
+	var d_unix: float = Time.get_unix_time_from_datetime_string("2026-12-09T05:50:07")
+	check(g.parse_http_date("Wed, 09 Dec 2026 05:50:07 GMT") == d_unix, "parses the server's Date header")
+	check(g.parse_http_date("garbage") == 0.0, "ignores a bad Date header")
+	g.pending_offline = {}
+	g._last_seen = 0.0   # earlier tests ran on a fake clock years ahead
+	g.save_game()
+	var seen: float = g._last_seen
+	g._offline_from = seen + 86400.0    # the clock was pushed a day ahead last time
+	g._offline_device_now = g.now()
+	g._settle_offline()
+	check(g.pending_offline.is_empty(), "setting the clock back pays no offline earnings")
+	g._offline_from = seen - 3600.0
+	g._settle_offline()
+	check(not g.pending_offline.is_empty() and float(g.pending_offline["secs"]) > 3500.0, "real time away is still paid")
+	g.pending_offline = {}
+	g._last_seen = seen + 86400.0
+	g.save_game()
+	check(g._last_seen == seen + 86400.0, "the save time never moves backwards")
+	g._last_seen = seen
+	g.boost_left = 0.0
+	g.add_boost(1.0)
+	g.time_override = 1e9
+	check(g.boost_active(), "boosts don't depend on the clock")
+	g.time_override = -1.0
+	for i in 61:
+		g.step(1.0)
+	check(not g.boost_active(), "boosts count down with play time")
+
 	check(g.fmt(1234.0) == "1.23K" and g.fmt(5.6e9) == "5.60B", "number formatting")
 
 	# audio

@@ -1424,7 +1424,7 @@ func _refresh() -> void:
 	gem_lbl.text = str(Game.gems)
 	gs_lbl.text = str(Game.golden_seeds)
 	gs_box.visible = Game.golden_seeds > 0 or Game.prestige_gain() > 0
-	var boost_left := Game.boost_until - Game.clock()
+	var boost_left := Game.boost_left
 	boost_chip.visible = boost_left > 0.0
 	if boost_left > 0.0:
 		boost_lbl.text = "2x Earnings  " + Game.fmt_time(boost_left)
