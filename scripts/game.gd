@@ -10,6 +10,8 @@ extends Node
 ##   4. ...which Rebirth breaks: Golden Seeds (from lifetime earnings) multiply
 ##      all income and buy permanent Seed Vault perks that change the next run.
 ##   5. Goals: lifetime milestones that pay gems and permanent income bonuses.
+##   6. Come-back hooks: a 7-day daily login streak, and Harvest Festivals every
+##      few hours that feature one crop (x2 value) with three prize tiers.
 
 signal coins_changed
 signal state_changed
@@ -17,6 +19,8 @@ signal harvested(tile: Vector2i, amount: float, crop_id: String, lucky: bool, ma
 signal planted(tile: Vector2i)
 signal toast(msg: String)
 signal goal_ready(goal_id: String)
+signal festival_changed
+signal festival_prize(tier: int, text: String)
 
 const SAVE_PATH := "user://idle_acres_save.json"
 const SAVE_VERSION := 2
@@ -29,44 +33,70 @@ const BASE_OFFLINE_HOURS := 2.0
 const AD_COOLDOWN := 180.0
 
 # --- Crop Mastery tuning
-const MASTERY_COST_SECS := 600.0    # first level costs 10 minutes of one plot's income
+const MASTERY_COST_SECS := 35000.0    # first level costs 10 minutes of one plot's income
 const MASTERY_STEP := 0.25          # each level adds +25% value (milestones double it)
-const MASTERY_GROWTH := 1.15        # each level costs 15% more than the last
+const MASTERY_GROWTH := 1.3        # each level costs 15% more than the last
 
 # --- Rebirth tuning: total seeds ever = floor(cbrt(lifetime earnings / SEED_DIVISOR))
-const SEED_DIVISOR := 1_000_000.0
+const SEED_DIVISOR := 90000000.0
 const SEED_BONUS := 0.10            # +10% income per Golden Seed owned
 const PRESTIGE_MIN := SEED_DIVISOR  # lifetime earnings needed for the first seed
 
 # Cost to grow the farm from NxN to (N+1)x(N+1), starting at 3x3.
-const LAND_COSTS := [250.0, 2000.0, 15000.0, 100000.0, 750000.0, 5000000.0, 40000000.0]
+const LAND_COSTS := [1500.0, 12000.0, 150000.0, 2500000.0, 40000000.0, 600000000.0, 8000000000.0]
 
 const CROPS := [
-	{"id": "wheat", "name": "Wheat", "unlock": 0.0, "seed": 1.0, "time": 5.0, "value": 4.0},
-	{"id": "carrot", "name": "Carrot", "unlock": 60.0, "seed": 4.0, "time": 10.0, "value": 14.0},
-	{"id": "corn", "name": "Corn", "unlock": 600.0, "seed": 15.0, "time": 20.0, "value": 55.0},
-	{"id": "tomato", "name": "Tomato", "unlock": 6000.0, "seed": 60.0, "time": 40.0, "value": 230.0},
-	{"id": "pumpkin", "name": "Pumpkin", "unlock": 60000.0, "seed": 250.0, "time": 75.0, "value": 1000.0},
-	{"id": "strawberry", "name": "Strawberry", "unlock": 600000.0, "seed": 1000.0, "time": 120.0, "value": 4200.0},
-	{"id": "sunflower", "name": "Sunflower", "unlock": 6000000.0, "seed": 4500.0, "time": 200.0, "value": 19000.0},
-	{"id": "golden_wheat", "name": "Golden Wheat", "unlock": 75000000.0, "seed": 20000.0, "time": 320.0, "value": 90000.0},
+	{"id": "wheat", "name": "Wheat", "unlock": 0.0, "seed": 1.0, "time": 20.0, "value": 4.0},
+	{"id": "carrot", "name": "Carrot", "unlock": 150.0, "seed": 4.0, "time": 40.0, "value": 14.0},
+	{"id": "corn", "name": "Corn", "unlock": 2000.0, "seed": 15.0, "time": 80.0, "value": 55.0},
+	{"id": "tomato", "name": "Tomato", "unlock": 30000.0, "seed": 60.0, "time": 160.0, "value": 230.0},
+	{"id": "pumpkin", "name": "Pumpkin", "unlock": 600000.0, "seed": 250.0, "time": 300.0, "value": 1000.0},
+	{"id": "strawberry", "name": "Strawberry", "unlock": 15000000.0, "seed": 1000.0, "time": 480.0, "value": 4200.0},
+	{"id": "sunflower", "name": "Sunflower", "unlock": 300000000.0, "seed": 4500.0, "time": 800.0, "value": 19000.0},
+	{"id": "golden_wheat", "name": "Golden Wheat", "unlock": 6000000000.0, "seed": 20000.0, "time": 1280.0, "value": 90000.0},
 ]
 
 const UPGRADES := [
-	{"id": "sprinkler", "name": "Sprinkler System", "icon": "water", "type": "once", "cost": 150.0,
+	{"id": "sprinkler", "name": "Sprinkler System", "icon": "water", "type": "once", "cost": 600.0,
 		"desc": "Waters every plot automatically. Dry plots grow at 25% speed."},
-	{"id": "harvester", "name": "Harvest Bot", "icon": "bot", "type": "once", "cost": 800.0,
+	{"id": "harvester", "name": "Harvest Bot", "icon": "bot", "type": "once", "cost": 6000.0,
 		"desc": "Harvests ripe crops for you, even while you're away."},
-	{"id": "replanter", "name": "Auto-Replanter", "icon": "cycle", "type": "once", "cost": 2500.0,
+	{"id": "replanter", "name": "Auto-Replanter", "icon": "cycle", "type": "once", "cost": 15000.0,
 		"desc": "Replants the same crop after each harvest. Pays the seed cost."},
-	{"id": "fertilizer", "name": "Fertilizer", "icon": "bag", "type": "level", "cost": 200.0, "scale": 2.0, "max": 0,
+	{"id": "fertilizer", "name": "Fertilizer", "icon": "bag", "type": "level", "cost": 1000.0, "scale": 2.5, "max": 0,
 		"desc": "+20% growth speed per level."},
-	{"id": "market", "name": "Market Stall", "icon": "coin", "type": "level", "cost": 500.0, "scale": 2.2, "max": 0,
+	{"id": "market", "name": "Market Stall", "icon": "coin", "type": "level", "cost": 2000.0, "scale": 2.8, "max": 0,
 		"desc": "+25% crop sell price per level."},
-	{"id": "lucky", "name": "Lucky Clover", "icon": "clover", "type": "level", "cost": 1200.0, "scale": 2.6, "max": 15,
+	{"id": "lucky", "name": "Lucky Clover", "icon": "clover", "type": "level", "cost": 5000.0, "scale": 2.8, "max": 15,
 		"desc": "+4% chance per level to harvest double."},
 	{"id": "silo", "name": "Storage Silo", "icon": "silo", "type": "level", "cost": 1000.0, "scale": 3.0, "max": 11,
 		"desc": "+2 hours of offline earnings per level (base 2 hours)."},
+]
+
+# Daily login rewards: a 7-day cycle. "coins" is seconds of current income
+# (at least "min"), "boost" is minutes of 2x earnings. Missing a day restarts at day 1.
+const DAILY_REWARDS := [
+	{"coins": 600.0, "min": 100.0, "gems": 0, "boost": 0.0},
+	{"coins": 0.0, "min": 0.0, "gems": 10, "boost": 0.0},
+	{"coins": 1800.0, "min": 300.0, "gems": 0, "boost": 0.0},
+	{"coins": 0.0, "min": 0.0, "gems": 0, "boost": 30.0},
+	{"coins": 0.0, "min": 0.0, "gems": 20, "boost": 0.0},
+	{"coins": 3600.0, "min": 1000.0, "gems": 0, "boost": 0.0},
+	{"coins": 0.0, "min": 0.0, "gems": 40, "boost": 60.0},
+]
+
+# Harvest Festivals run on a fixed real-time schedule (every 4 hours, for 1 hour).
+# Each one features a random unlocked crop that sells for FESTIVAL_VALUE x, and
+# harvesting it fills three prize tiers.
+const FESTIVAL_PERIOD := 4.0 * 3600.0
+const FESTIVAL_DURATION := 3600.0
+const FESTIVAL_VALUE := 2.0
+const FESTIVAL_TIERS := [0.15, 0.4, 0.75]   # share of the most harvests the farm could make
+const FESTIVAL_MIN := [5, 15, 30]
+const FESTIVAL_PRIZES := [
+	{"coins": 0.0, "min": 0.0, "gems": 10, "boost": 0.0},
+	{"coins": 900.0, "min": 200.0, "gems": 15, "boost": 0.0},
+	{"coins": 0.0, "min": 0.0, "gems": 30, "boost": 30.0},
 ]
 
 # Permanent perks bought with Golden Seeds. They survive every Rebirth.
@@ -79,9 +109,9 @@ const PERKS := [
 		"desc": "+25% growth speed per level, forever."},
 	{"id": "surveyor", "name": "Surveyor", "icon": "land", "cost": 4.0, "scale": 3.0, "max": 3,
 		"desc": "Begin every run with a bigger farm (+1 row and column per level)."},
-	{"id": "seed_catalog", "name": "Seed Catalog", "icon": "seed", "cost": 40.0, "scale": 1.0, "max": 1,
+	{"id": "seed_catalog", "name": "Seed Catalog", "icon": "seed", "cost": 15.0, "scale": 1.0, "max": 1,
 		"desc": "Keep your unlocked crops when you rebirth."},
-	{"id": "auto_mastery", "name": "Farm Manager", "icon": "bot", "cost": 60.0, "scale": 1.0, "max": 1,
+	{"id": "auto_mastery", "name": "Farm Manager", "icon": "bot", "cost": 25.0, "scale": 1.0, "max": 1,
 		"desc": "Automatically buys Crop Mastery for the crops on your farm."},
 	{"id": "long_nap", "name": "Long Nap", "icon": "silo", "cost": 3.0, "scale": 2.0, "max": 5,
 		"desc": "+4 hours of offline earnings per level."},
@@ -122,6 +152,11 @@ const GOALS := [
 	{"id": "rebirth_1", "stat": "rebirths", "target": 1, "gems": 20, "bonus": 0.05, "text": "Rebirth for the first time"},
 	{"id": "rebirth_5", "stat": "rebirths", "target": 5, "gems": 40, "bonus": 0.1, "text": "Rebirth 5 times"},
 	{"id": "rebirth_20", "stat": "rebirths", "target": 20, "gems": 100, "bonus": 0.25, "text": "Rebirth 20 times"},
+	{"id": "streak_3", "stat": "streak", "target": 3, "gems": 5, "bonus": 0.02, "text": "Log in 3 days in a row"},
+	{"id": "streak_7", "stat": "streak", "target": 7, "gems": 15, "bonus": 0.05, "text": "Log in 7 days in a row"},
+	{"id": "prizes_1", "stat": "prizes", "target": 1, "gems": 5, "bonus": 0.02, "text": "Win a festival prize"},
+	{"id": "prizes_10", "stat": "prizes", "target": 10, "gems": 15, "bonus": 0.05, "text": "Win 10 festival prizes"},
+	{"id": "prizes_50", "stat": "prizes", "target": 50, "gems": 50, "bonus": 0.1, "text": "Win 50 festival prizes"},
 	{"id": "seeds_100", "stat": "seeds", "target": 100, "gems": 50, "bonus": 0.1, "text": "Own 100 Golden Seeds"},
 	{"id": "seeds_1k", "stat": "seeds", "target": 1000, "gems": 100, "bonus": 0.25, "text": "Own 1,000 Golden Seeds"},
 ]
@@ -137,7 +172,12 @@ var levels := {}               # run upgrades: id -> level
 var perks := {}                # permanent perks: id -> level
 var mastery := {}              # crop id -> mastery level (1 = base)
 var goals_claimed := {}        # goal id -> true
-var stats := {"harvests": 0, "lucky": 0, "land": MIN_GRID, "crops": 1, "mastery": 1}
+var stats := {"harvests": 0, "lucky": 0, "land": MIN_GRID, "crops": 1, "mastery": 1, "prizes": 0, "streak": 0}
+var daily_day := -1            # local calendar day of the last daily claim
+var daily_streak := 0
+var festival := {}             # current/last festival: i, crop, start, end, n, won, goals
+## Set >= 0 to drive festivals, daily rewards and boosts from a fake clock (tests, simulator).
+var time_override := -1.0
 var selected_crop := "wheat"
 var run_earned := 0.0
 var total_earned := 0.0
@@ -163,12 +203,17 @@ func _ready() -> void:
 	_reset_tiles()
 	load_game()
 	_recalc_goal_bonus()
+	_update_festival()
 
 
 # ---------------------------------------------------------------- helpers
 
 static func now() -> float:
 	return Time.get_unix_time_from_system()
+
+
+func clock() -> float:
+	return time_override if time_override >= 0.0 else now()
 
 
 static func fmt(n: float) -> String:
@@ -239,7 +284,7 @@ func perk(id: String) -> int:
 
 
 func boost_active() -> bool:
-	return now() < boost_until
+	return clock() < boost_until
 
 
 func is_automated() -> bool:
@@ -280,7 +325,7 @@ func grow_time(id: String) -> float:
 
 ## Coins per harvest of one plot, before the temporary 2x boost.
 func base_value(id: String) -> float:
-	return float(crop(id).get("value", 0.0)) * mastery_mult(id) * base_income_mult()
+	return float(crop(id).get("value", 0.0)) * mastery_mult(id) * base_income_mult() * festival_mult(id)
 
 
 func sell_value(id: String) -> float:
@@ -386,7 +431,7 @@ func add_coins(amount: float, earned: bool = true) -> void:
 	if earned:
 		run_earned += amount
 		total_earned += amount
-		_recent.append([now(), amount])
+		_recent.append([clock(), amount])
 	coins_changed.emit()
 
 
@@ -415,7 +460,7 @@ func spend_gems(n: int) -> bool:
 
 
 func add_boost(minutes: float) -> void:
-	boost_until = maxf(boost_until, now()) + minutes * 60.0
+	boost_until = maxf(boost_until, clock()) + minutes * 60.0
 	state_changed.emit()
 	save_game()
 
@@ -476,6 +521,8 @@ func harvest(p: Vector2i, manual: bool = false) -> void:
 		amount *= 2.0
 		stats["lucky"] = int(stats["lucky"]) + 1
 	stats["harvests"] = int(stats["harvests"]) + 1
+	if festival_active() and festival["crop"] == id:
+		_festival_add(1.0)
 	t["l"] = id
 	t["c"] = ""
 	t["p"] = 0.0
@@ -537,6 +584,17 @@ func unlock_crop(id: String) -> bool:
 
 
 ## The most valuable unlocked crop whose seeds could fill the whole farm right now.
+## Plots that are not growing (or set to replant) the given crop.
+func plots_without(id: String) -> int:
+	var n := 0
+	for y in grid_size:
+		for x in grid_size:
+			var t := tile(x, y)
+			if (t["c"] if t["c"] != "" else t["l"]) != id:
+				n += 1
+	return n
+
+
 func best_affordable_crop() -> String:
 	var best := "wheat"
 	for c in CROPS:
@@ -702,11 +760,141 @@ func do_prestige() -> bool:
 	return true
 
 
+# ---------------------------------------------------------------- daily rewards
+
+## Local calendar day number (days since 1970 in the player's time zone).
+func day_index() -> int:
+	var bias := float(Time.get_time_zone_from_system().get("bias", 0)) * 60.0
+	return int(floor((clock() + bias) / 86400.0))
+
+
+func daily_available() -> bool:
+	return day_index() > daily_day
+
+
+## The streak count today's claim would give (or the current one if already claimed).
+func daily_next_streak() -> int:
+	if not daily_available():
+		return daily_streak
+	return daily_streak + 1 if daily_day == day_index() - 1 else 1
+
+
+## Index (0-6) into DAILY_REWARDS for a streak count.
+func daily_slot(streak: int) -> int:
+	return (maxi(streak, 1) - 1) % DAILY_REWARDS.size()
+
+
+## Coins a reward pays: seconds of current income, with a floor.
+func reward_coins(r: Dictionary) -> float:
+	if float(r["coins"]) <= 0.0:
+		return 0.0
+	var rate := automated_rate() if is_automated() else income_per_sec()
+	return maxf(float(r["min"]), rate * float(r["coins"]))
+
+
+## Short description of a reward, such as "+1.2K coins" or "30 min 2x boost".
+func reward_text(r: Dictionary) -> String:
+	var parts: Array = []
+	var c := reward_coins(r)
+	if c > 0.0:
+		parts.append("+%s coins" % fmt(c))
+	if int(r["gems"]) > 0:
+		parts.append("+%d gems" % int(r["gems"]))
+	if float(r["boost"]) > 0.0:
+		parts.append("%d min 2x boost" % int(r["boost"]))
+	return ", ".join(parts)
+
+
+func _grant(r: Dictionary) -> void:
+	var c := reward_coins(r)
+	if c > 0.0:
+		add_coins(c, false)
+	gems += int(r["gems"])
+	if float(r["boost"]) > 0.0:
+		boost_until = maxf(boost_until, clock()) + float(r["boost"]) * 60.0
+	coins_changed.emit()
+
+
+## Claims today's reward. Returns its description, or "" if already claimed today.
+func claim_daily() -> String:
+	if not daily_available():
+		return ""
+	daily_streak = daily_next_streak()
+	daily_day = day_index()
+	stats["streak"] = maxi(int(stats["streak"]), daily_streak)
+	var r: Dictionary = DAILY_REWARDS[daily_slot(daily_streak)]
+	var text := reward_text(r)
+	_grant(r)
+	_check_goals()
+	state_changed.emit()
+	save_game()
+	return text
+
+
+# ---------------------------------------------------------------- harvest festivals
+
+func festival_active() -> bool:
+	return not festival.is_empty() and clock() < float(festival["end"]) and clock() >= float(festival["start"])
+
+
+func festival_mult(id: String) -> float:
+	return FESTIVAL_VALUE if festival_active() and festival["crop"] == id else 1.0
+
+
+func festival_time_left() -> float:
+	return maxf(0.0, float(festival.get("end", 0.0)) - clock()) if festival_active() else 0.0
+
+
+func next_festival_at() -> float:
+	return (floorf(clock() / FESTIVAL_PERIOD) + 1.0) * FESTIVAL_PERIOD
+
+
+## Starts the festival for the current time slot, if one is running and not started yet.
+func _update_festival() -> void:
+	var t := clock()
+	var idx := int(floorf(t / FESTIVAL_PERIOD))
+	var start := idx * FESTIVAL_PERIOD
+	if t - start >= FESTIVAL_DURATION:
+		return
+	if not festival.is_empty() and int(festival["i"]) == idx:
+		return
+	var pool: Array = []
+	for c in CROPS:
+		if unlocked.has(c["id"]):
+			pool.append(c["id"])
+	var rng := RandomNumberGenerator.new()
+	rng.seed = idx
+	var id: String = pool[rng.randi() % pool.size()]
+	# Tier targets scale with how many of this crop the farm could harvest in the hour.
+	var cap := float(grid_size * grid_size) * FESTIVAL_DURATION * speed_mult() / float(crop(id)["time"])
+	if not is_automated():
+		cap *= 0.25
+	var goals: Array = []
+	for i in 3:
+		goals.append(maxi(int(FESTIVAL_MIN[i]), int(ceil(cap * float(FESTIVAL_TIERS[i])))))
+	festival = {"i": idx, "crop": id, "start": start, "end": start + FESTIVAL_DURATION, "n": 0.0, "won": 0, "goals": goals}
+	toast.emit("%s Festival! %s sells for x2 for the next hour." % [crop(id)["name"], crop(id)["name"]])
+	festival_changed.emit()
+
+
+func _festival_add(n: float) -> void:
+	festival["n"] = float(festival["n"]) + n
+	while int(festival["won"]) < 3 and float(festival["n"]) >= float(festival["goals"][int(festival["won"])]):
+		var tier := int(festival["won"])
+		var prize: Dictionary = FESTIVAL_PRIZES[tier]
+		var text := reward_text(prize)
+		_grant(prize)
+		festival["won"] = tier + 1
+		stats["prizes"] = int(stats["prizes"]) + 1
+		festival_prize.emit(tier, text)
+		_check_goals()
+
+
 # ---------------------------------------------------------------- goals
 
 func goal_value(stat: String) -> float:
 	match stat:
-		"harvests", "lucky", "land", "crops", "mastery":
+		"harvests", "lucky", "land", "crops", "mastery", "prizes", "streak":
 			return float(stats.get(stat, 0))
 		"automation":
 			return float(int(has("sprinkler")) + int(has("harvester")) + int(has("replanter")))
@@ -801,10 +989,11 @@ func step(delta: float) -> void:
 			if float(t["p"]) >= 1.0 and harv:
 				harvest(Vector2i(x, y))
 	if tick:
+		_update_festival()
 		if perk("auto_mastery") > 0:
 			_auto_buy_mastery()
 		_check_goals()
-	var cutoff := now() - 20.0
+	var cutoff := clock() - 20.0
 	while not _recent.is_empty() and float(_recent[0][0]) < cutoff:
 		_recent.pop_front()
 
@@ -839,6 +1028,8 @@ func apply_offline(seconds: float) -> float:
 	var luck := 1.0 + lucky_chance()
 	var earned := 0.0
 	var harvests := 0.0
+	var fest_harvests := 0.0
+	var fest_crop: String = festival.get("crop", "")
 	for y in grid_size:
 		for x in grid_size:
 			var t := tile(x, y)
@@ -869,10 +1060,18 @@ func apply_offline(seconds: float) -> float:
 			var cycles := floorf(remaining / cycle)
 			earned += cycles * val - (cycles + 1.0) * float(c["seed"])
 			harvests += cycles
+			if id == fest_crop:
+				fest_harvests += cycles + 1.0
 			t["p"] = (remaining - cycles * cycle) / cycle
 			t["w"] = sprink
 	earned = maxf(earned, 0.0)
 	stats["harvests"] = int(stats["harvests"]) + int(harvests)
+	# festival harvests count for the part of the time away that overlapped the festival
+	if fest_harvests > 0.0 and int(festival.get("won", 3)) < 3:
+		var away_start := clock() - seconds
+		var overlap := minf(away_start + secs, float(festival["end"])) - maxf(away_start, float(festival["start"]))
+		if overlap > 0.0:
+			_festival_add(floorf(fest_harvests * overlap / secs))
 	if earned > 0.0:
 		coins += earned
 		run_earned += earned
@@ -922,6 +1121,9 @@ func save_game() -> void:
 		"pc": prestige_count,
 		"boost": boost_until,
 		"adcd": ad_cooldown_until,
+		"daily_day": daily_day,
+		"daily_streak": daily_streak,
+		"fest": festival,
 		"time": now(),
 	}
 	var f := FileAccess.open(SAVE_PATH, FileAccess.WRITE)
@@ -953,6 +1155,14 @@ func load_game() -> void:
 	prestige_count = int(d.get("pc", 0))
 	boost_until = float(d.get("boost", 0.0))
 	ad_cooldown_until = float(d.get("adcd", 0.0))
+	daily_day = int(d.get("daily_day", -1))
+	daily_streak = int(d.get("daily_streak", 0))
+	festival = {}
+	var fe = d.get("fest", {})
+	if typeof(fe) == TYPE_DICTIONARY and fe.has("crop") and _crop_by_id.has(str(fe["crop"])) and typeof(fe.get("goals")) == TYPE_ARRAY:
+		festival = {"i": int(fe.get("i", 0)), "crop": str(fe["crop"]), "start": float(fe.get("start", 0.0)),
+			"end": float(fe.get("end", 0.0)), "n": float(fe.get("n", 0.0)), "won": int(fe.get("won", 0)),
+			"goals": [int(fe["goals"][0]), int(fe["goals"][1]), int(fe["goals"][2])]}
 	unlocked = {"wheat": true}
 	for id in d.get("unlocked", []):
 		if _crop_by_id.has(str(id)):
@@ -1008,7 +1218,10 @@ func reset_progress() -> void:
 	mastery = {}
 	goals_claimed = {}
 	_announced = {}
-	stats = {"harvests": 0, "lucky": 0, "land": MIN_GRID, "crops": 1, "mastery": 1}
+	stats = {"harvests": 0, "lucky": 0, "land": MIN_GRID, "crops": 1, "mastery": 1, "prizes": 0, "streak": 0}
+	daily_day = -1
+	daily_streak = 0
+	festival = {}
 	_goal_bonus = 0.0
 	selected_crop = "wheat"
 	run_earned = 0.0

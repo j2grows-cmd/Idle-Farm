@@ -1,7 +1,7 @@
 extends SceneTree
 ## Renders the game and saves screenshots (needs a display, e.g. xvfb-run).
 ##   godot --path . --rendering-driver opengl3 -s tests/screenshot.gd -- <out_dir> <scenario>
-## Scenarios: start, mid, late, offline, crops, farm, goals, rebirth, shop, settings
+## Scenarios: start, mid, late, offline, crops, farm, goals, rebirth, shop, settings, daily, festival
 
 func _initialize() -> void:
 	var args := OS.get_cmdline_user_args()
@@ -10,7 +10,12 @@ func _initialize() -> void:
 	await process_frame
 	var g = root.get_node("Game")
 	g.reset_progress()
+	g.daily_day = g.day_index()  # no daily popup unless asked for
 	match scenario:
+		"daily":
+			g.coins = 2400.0
+			g.daily_day = g.day_index() - 1
+			g.daily_streak = 2
 		"start":
 			g.coins = 40.0
 			g.tap_tile(Vector2i(0, 0))
@@ -57,7 +62,7 @@ func _initialize() -> void:
 		"offline":
 			g.coins = 5000.0
 			g.pending_offline = {"secs": 3.0 * 3600.0 + 640.0, "earned": 48250.0}
-		"crops", "goals":
+		"crops", "goals", "festival":
 			g.coins = 1e6
 			for id in ["sprinkler", "harvester"]:
 				g.buy_upgrade(id)
@@ -71,6 +76,13 @@ func _initialize() -> void:
 			g.claim_goal("harvest_10")
 			g.claim_goal("auto_1")
 			g.coins = 9800.0
+			if scenario == "festival":
+				for id in ["replanter"]:
+					g.levels[id] = 1
+				g.time_override = 1000.0 * g.FESTIVAL_PERIOD + 1210.0
+				g.festival = {}
+				g._update_festival()
+				g._festival_add(float(g.festival["goals"][0]) + 7.0)
 		"rebirth":
 			g.coins = 1e7
 			for id in ["sprinkler", "harvester", "replanter"]:
@@ -87,9 +99,9 @@ func _initialize() -> void:
 	change_scene_to_file("res://scenes/main.tscn")
 	for i in 40:
 		await process_frame
-	if scenario in ["shop", "farm", "settings", "crops", "goals", "rebirth"]:
+	if scenario in ["shop", "farm", "settings", "crops", "goals", "rebirth", "festival"]:
 		var hud = current_scene.get_child(2).get_child(0)
-		hud.open_tab("shop" if scenario == "settings" else scenario)
+		hud.open_tab({"settings": "shop", "festival": "goals"}.get(scenario, scenario))
 		for i in 20:
 			await process_frame
 		if scenario == "settings":

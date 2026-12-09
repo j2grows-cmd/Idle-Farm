@@ -3,11 +3,14 @@ extends SceneTree
 ## time, to check the pacing of the progression. Run from the project folder:
 ##   godot --headless --path . -s tests/balance_sim.gd -- [hours] [taps_per_sec]
 ## Prints when each milestone happens and how each Rebirth run went.
+## Env: SIM_LIVE=1 prints events as they happen; SIM_RUNS=n stops after n rebirths.
 
 var g
 var t := 0.0
 var events: Array = []
 var taps_per_sec := 3
+var peak_rate := 0.0      # best automated income this run (plans don't dip right after a switch)
+var last_switch := -1e9
 
 
 func log_event(text: String) -> void:
@@ -16,16 +19,28 @@ func log_event(text: String) -> void:
 		print(events[-1])
 
 
+## What a crop would earn per second after ~15 minutes of saving up for its mastery.
+func crop_rate(id: String) -> float:
+	var budget: float = g.coins + peak_rate * 900.0 if g.is_automated() else g.coins * 0.5
+	var lv: int = g.mastery_level(id) + g.mastery_affordable(id, budget)
+	var mult: float = (1.0 + g.MASTERY_STEP * (lv - 1)) * pow(2.0, g.milestones_at(lv))
+	var c: Dictionary = g.crop(id)
+	return (float(c["value"]) * mult * g.base_income_mult() - float(c["seed"])) / g.grow_time(id)
+
+
+## The best unlocked crop, but only switch when it is clearly (25%) better.
 func best_crop() -> String:
-	var best := "wheat"
-	var best_rate := -1.0
+	var cur := current_crop()
+	if t - last_switch < 600.0 and g.unlocked.has(cur):
+		return cur
+	if g.festival_active() and g.festival["crop"] == cur:
+		return cur
+	var best := cur if g.unlocked.has(cur) else "wheat"
+	var best_rate := crop_rate(best) * 1.25
 	for c in g.CROPS:
 		var id: String = c["id"]
-		if g.unlocked.has(id):
-			# judge each crop by what it would earn after spending half our coins on it
-			var lv: int = g.mastery_level(id) + g.mastery_affordable(id, g.coins * 0.5)
-			var mult: float = (1.0 + g.MASTERY_STEP * (lv - 1)) * pow(2.0, g.milestones_at(lv))
-			var r: float = (float(c["value"]) * mult * g.base_income_mult() - float(c["seed"])) / g.grow_time(id)
+		if g.unlocked.has(id) and id != best:
+			var r := crop_rate(id)
 			if r > best_rate:
 				best_rate = r
 				best = id
@@ -69,7 +84,10 @@ func shop() -> void:
 		# otherwise the cheapest affordable useful thing
 		var options: Array = []
 		var cur := current_crop()
-		options.append(["mastery", g.mastery_cost(cur, 1)])
+		# saving up to switch crops: put mastery into the crop we're switching to
+		var target := best_crop()
+		if target == cur or not g.is_automated():
+			options.append(["mastery", g.mastery_cost(cur, 1)])
 		var nxt: Dictionary = g.next_locked_crop()
 		if not nxt.is_empty():
 			options.append(["unlock", float(nxt["unlock"])])
@@ -79,6 +97,8 @@ func shop() -> void:
 			var u: Dictionary = g.upgrade_def(id)
 			if not g.upgrade_maxed(u):
 				options.append([id, g.upgrade_cost(u)])
+		if options.is_empty():
+			break
 		options.sort_custom(func(a, b): return a[1] < b[1])
 		var choice = options[0]
 		if g.coins < float(choice[1]):
@@ -94,6 +114,15 @@ func shop() -> void:
 				log_event("land %dx%d" % [g.grid_size, g.grid_size])
 			_:
 				g.buy_upgrade(choice[0])
+	# join a running festival by planting its crop everywhere (if seeds are affordable)
+	if g.festival_active() and int(g.festival["won"]) < 3 and g.unlocked.has(g.festival["crop"]):
+		var fc: String = g.festival["crop"]
+		if current_crop() != fc and g.coins >= float(g.crop(fc)["seed"]) * g.grid_size * g.grid_size:
+			g.selected_crop = fc
+			g.swap_all()
+			last_switch = t
+			log_event("festival: planted %s" % fc)
+		return
 	# switch the farm to the best crop when we can afford to replant
 	var best := best_crop()
 	if best != current_crop():
@@ -102,6 +131,7 @@ func shop() -> void:
 			g.selected_crop = best
 			g.swap_all()
 			g.fill_empty()
+			last_switch = t
 	elif not g.has("replanter"):
 		g.selected_crop = best
 	# never leave plots empty because the selected seed is too expensive
@@ -130,8 +160,12 @@ func _initialize() -> void:
 	taps_per_sec = int(args[1]) if args.size() > 1 else 3
 	g = root.get_node("Game")
 	g.reset_progress()
+	# a fake clock (starting 9am UTC) drives festivals, daily rewards and boosts
+	var clock0 := 1_800_000_000.0 - fmod(1_800_000_000.0, 86400.0) + 9.0 * 3600.0
 	var milestones := [1e3, 1e4, 1e5, 1e6, 1e7, 1e8, 1e9, 1e10, 1e11, 1e12, 1e13, 1e14, 1e15]
 	var mi := 0
+	var last_fest := -1
+	var fest_reported := false
 	var run_start := 0.0
 	var next_report := 0.0
 	while t < hours * 3600.0:
@@ -139,9 +173,21 @@ func _initialize() -> void:
 			tap_some()
 		elif g.fill_empty() > 0:
 			pass
+		g.time_override = clock0 + t
+		if g.daily_available():
+			log_event("daily reward day %d: %s" % [g.daily_slot(g.daily_next_streak()) + 1, g.claim_daily()])
+		if g.is_automated():
+			peak_rate = maxf(peak_rate, g.automated_rate())
 		shop()
 		g.step(1.0)
 		t += 1.0
+		if last_fest >= 0 and not g.festival_active() and not fest_reported:
+			fest_reported = true
+			log_event("festival over: %d harvests, %d prizes" % [int(g.festival["n"]), int(g.festival["won"])])
+		if int(g.festival.get("i", -1)) != last_fest and g.festival_active():
+			fest_reported = false
+			last_fest = int(g.festival["i"])
+			log_event("festival %s, goals %s" % [g.festival["crop"], str(g.festival["goals"])])
 		while mi < milestones.size() and g.total_earned >= milestones[mi]:
 			log_event("lifetime %s" % g.fmt(milestones[mi]))
 			mi += 1
@@ -155,9 +201,12 @@ func _initialize() -> void:
 			log_event("REBIRTH #%d after %s: +%d seeds (total %d)" % [g.prestige_count + 1, g.fmt_time(t - run_start), gain, g.golden_seeds + gain])
 			g.do_prestige()
 			run_start = t
+			peak_rate = 0.0
 			buy_perks()
+			if OS.has_environment("SIM_RUNS") and g.prestige_count >= int(OS.get_environment("SIM_RUNS")):
+				break
 	for e in events:
 		print(e)
-	print("final: lifetime %s, seeds %d, goals ready %d" % [g.fmt(g.total_earned), g.golden_seeds, g.goals_ready()])
+	print("final: lifetime %s, seeds %d, goals ready %d, festival prizes %d" % [g.fmt(g.total_earned), g.golden_seeds, g.goals_ready(), int(g.stats["prizes"])])
 	g.reset_progress()
 	quit()

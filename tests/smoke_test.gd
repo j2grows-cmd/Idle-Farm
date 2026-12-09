@@ -27,15 +27,15 @@ func _initialize() -> void:
 	check(g.tap_tile(Vector2i(0, 0)) == "water", "second tap waters")
 	g._process(1.0)
 	var p: float = g.tile(0, 0)["p"]
-	check(absf(p - 0.2) < 0.001, "watered wheat grows 20%% per second (got %.3f)" % p)
-	for i in 5:
+	check(absf(p - 0.05) < 0.001, "watered wheat grows 5%% per second (got %.3f)" % p)
+	for i in 20:
 		g._process(1.0)
 	check(g.tap_tile(Vector2i(0, 0)) == "harvest", "ripe crop harvests")
 	check(g.coins == 13.0, "harvest pays 4 coins (have %s)" % g.coins)
 
 	g.tap_tile(Vector2i(1, 1))
 	g._process(1.0)
-	check(absf(float(g.tile(1, 1)["p"]) - 0.05) < 0.001, "dry crops grow at 25% speed")
+	check(absf(float(g.tile(1, 1)["p"]) - 0.0125) < 0.001, "dry crops grow at 25% speed")
 
 	g.coins = 1e9
 	check(g.buy_upgrade("sprinkler"), "buy sprinkler")
@@ -44,7 +44,7 @@ func _initialize() -> void:
 	check(g.buy_upgrade("fertilizer") and g.lvl("fertilizer") == 1, "fertilizer levels up")
 	check(g.fill_empty() == 8, "fill empty plants the remaining 8 plots")
 	var before: float = g.coins
-	for i in 30:
+	for i in 120:
 		g._process(0.5)
 	check(g.coins > before, "automation earns coins on its own")
 	check(g.tile(2, 2)["c"] == "wheat", "replanter keeps plots planted")
@@ -91,10 +91,11 @@ func _initialize() -> void:
 	check(not g.claim_goal("land_10"), "unfinished goals cannot be claimed")
 
 	# rebirth: cube-root Golden Seeds from lifetime earnings
-	check(g.seeds_for(999_999.0) == 0 and g.seeds_for(1e6) == 1 and g.seeds_for(8e6) == 2 and g.seeds_for(1e9) == 10, "seeds grow with the cube root of lifetime earnings")
-	g.total_earned = 27e6
-	check(g.prestige_gain() == 3, "27M lifetime earned gives 3 golden seeds")
-	check(absf(g.next_seed_at() - 64e6) < 1.0, "next seed at 64M")
+	var D: float = g.SEED_DIVISOR
+	check(g.seeds_for(D * 0.999) == 0 and g.seeds_for(D) == 1 and g.seeds_for(8.0 * D) == 2 and g.seeds_for(1000.0 * D) == 10, "seeds grow with the cube root of lifetime earnings")
+	g.total_earned = 27.0 * D
+	check(g.prestige_gain() == 3, "27x the seed divisor in lifetime earnings gives 3 golden seeds")
+	check(absf(g.next_seed_at() - 64.0 * D) < 1.0, "next seed at 64x the divisor")
 	check(g.do_prestige(), "rebirth works")
 	check(g.grid_size == 3 and g.levels.is_empty() and g.mastery.is_empty() and g.golden_seeds == 3, "rebirth resets the farm and mastery, keeps seeds")
 	check(g.prestige_gain() == 0, "no new seeds until lifetime earnings grow")
@@ -114,7 +115,7 @@ func _initialize() -> void:
 	g.coins = 1e6
 	g.unlock_crop("carrot")
 	g.unlock_crop("corn")
-	g.total_earned = 1e15
+	g.total_earned = 1e9 * D
 	check(g.do_prestige(), "second rebirth")
 	check(g.unlocked.has("corn") and g.grid_size == 4 and g.has("sprinkler"), "perks carry over into the new run")
 	check(g.coins == 100.0, "Nest Egg starts the run with 100 coins")
@@ -127,6 +128,40 @@ func _initialize() -> void:
 	g.coins = 1e7
 	g.step(1.0)
 	check(g.mastery_level("carrot") > 1 and g.coins >= 0.4e7, "Farm Manager spends up to half the coins on mastery")
+
+	# daily login rewards (driven by a fake clock)
+	g.time_override = 2_000_000_000.0
+	g.daily_day = -1
+	g.daily_streak = 0
+	check(g.daily_available() and g.daily_next_streak() == 1, "daily reward is ready on day one")
+	var gem_d: int = g.gems
+	check(g.claim_daily() != "" and not g.daily_available(), "claim the daily reward once per day")
+	check(g.claim_daily() == "", "cannot claim twice in one day")
+	g.time_override += 86400.0
+	check(g.daily_next_streak() == 2 and g.claim_daily().contains("10 gems") and g.gems == gem_d + 10, "day 2 continues the streak and pays 10 gems")
+	g.time_override += 3.0 * 86400.0
+	check(g.daily_next_streak() == 1, "missing a day restarts the streak")
+	check(int(g.stats["streak"]) == 2, "best streak is tracked for goals")
+
+	# harvest festivals
+	g.time_override = 1000.0 * g.FESTIVAL_PERIOD + 60.0
+	g.festival = {}
+	g.step(1.0)
+	check(g.festival_active() and g.unlocked.has(g.festival["crop"]), "a festival starts on schedule with an unlocked crop")
+	var fc: String = g.festival["crop"]
+	check(absf(g.base_value(fc) / g.festival_mult(fc) * 2.0 - g.base_value(fc)) < 1e-6 and g.festival_mult(fc) == 2.0, "the festival crop sells for x2")
+	var gem_f: int = g.gems
+	var p0: int = int(g.stats["prizes"])
+	g._festival_add(float(g.festival["goals"][1]))
+	check(int(g.festival["won"]) == 2 and int(g.stats["prizes"]) == p0 + 2 and g.gems == gem_f + 25, "reaching festival targets awards prizes")
+	g.time_override = 1000.0 * g.FESTIVAL_PERIOD + g.FESTIVAL_DURATION + 5.0
+	check(not g.festival_active() and g.festival_mult(fc) == 1.0, "festival ends after an hour")
+	check(absf(g.next_festival_at() - 1001.0 * g.FESTIVAL_PERIOD) < 1.0, "next festival 4 hours after the last")
+	g.save_game()
+	g.festival = {}
+	g.load_game()
+	check(g.festival.get("crop", "") == fc and int(g.festival["won"]) == 2, "festival progress is saved")
+	g.time_override = -1.0
 
 	check(g.fmt(1234.0) == "1.23K" and g.fmt(5.6e9) == "5.60B", "number formatting")
 

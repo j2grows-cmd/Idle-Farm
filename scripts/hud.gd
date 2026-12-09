@@ -30,6 +30,8 @@ var gs_lbl: Label
 var gs_box: Control
 var boost_chip: PanelContainer
 var boost_lbl: Label
+var fest_chip: PanelContainer
+var fest_lbl: Label
 var seed_box: HBoxContainer
 var seed_cost_labels := {}
 var seed_level_labels := {}
@@ -145,6 +147,22 @@ class Icon extends Control:
 					c + Vector2(r * 0.15, r * 0.8), c + Vector2(-r * 0.35, r * 0.3), c + Vector2(-r * 0.8, r * 0.3)], col)
 				draw_arc(c + Vector2(r * 0.1, 0), r * 0.45, -0.9, 0.9, 12, col, maxf(2.0, r * 0.12))
 				draw_arc(c + Vector2(r * 0.1, 0), r * 0.8, -0.9, 0.9, 16, col, maxf(2.0, r * 0.12))
+			"gift":
+				draw_rect(Rect2(c + Vector2(-r * 0.8, -r * 0.2), Vector2(r * 1.6, r * 1.1)), Color("f29aa8"))
+				draw_rect(Rect2(c + Vector2(-r * 0.9, -r * 0.5), Vector2(r * 1.8, r * 0.38)), Color("f57f93"))
+				draw_rect(Rect2(c + Vector2(-r * 0.13, -r * 0.5), Vector2(r * 0.26, r * 1.4)), Color("ffd84d"))
+				draw_circle(c + Vector2(-r * 0.3, -r * 0.65), r * 0.22, Color("ffd84d"))
+				draw_circle(c + Vector2(r * 0.3, -r * 0.65), r * 0.22, Color("ffd84d"))
+			"ribbon":
+				_poly([c + Vector2(-r * 0.45, r * 0.1), c + Vector2(-r * 0.05, r * 0.2), c + Vector2(-r * 0.3, r),
+					c + Vector2(-r * 0.45, r * 0.75), c + Vector2(-r * 0.7, r * 0.85)], Color("5aa7d6"))
+				_poly([c + Vector2(r * 0.45, r * 0.1), c + Vector2(r * 0.05, r * 0.2), c + Vector2(r * 0.3, r),
+					c + Vector2(r * 0.45, r * 0.75), c + Vector2(r * 0.7, r * 0.85)], Color("5aa7d6"))
+				for i in 12:
+					var a := TAU * i / 12.0
+					draw_circle(c + Vector2(0, -r * 0.25) + Vector2(cos(a), sin(a)) * r * 0.5, r * 0.18, Color("f57f93"))
+				draw_circle(c + Vector2(0, -r * 0.25), r * 0.5, Color("f57f93"))
+				draw_circle(c + Vector2(0, -r * 0.25), r * 0.32, Color("ffd84d"))
 			"sun":
 				for i in 8:
 					var a := TAU * i / 8.0
@@ -199,11 +217,20 @@ func _ready() -> void:
 			if g["id"] == gid:
 				show_toast("Goal complete: %s! Claim it in Goals." % g["text"])
 				Audio.play("unlock", -3.0))
+	Game.festival_prize.connect(func(tier: int, text: String) -> void:
+		show_toast("Festival prize %d of 3! %s" % [tier + 1, text])
+		Audio.play("reward"))
+	Game.festival_changed.connect(func() -> void:
+		Audio.play("unlock", -3.0)
+		if sheet.visible and current_tab == "goals":
+			_rebuild_sheet())
 	Monetization.ad_requested.connect(_on_ad_requested)
 	_rebuild_seed_bar()
 	_refresh()
 	if not Game.pending_offline.is_empty():
 		_show_offline.call_deferred()
+	if Game.daily_available():
+		_show_daily.call_deferred()
 
 
 ## Keeps the UI phone-width and centered on wide screens (iPad, desktop browser).
@@ -354,7 +381,28 @@ func _build_layout() -> void:
 	bh.add_child(boost_lbl)
 	boost_chip.add_child(bh)
 	boost_chip.visible = false
-	col.add_child(boost_chip)
+	var chips := HBoxContainer.new()
+	chips.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	chips.alignment = BoxContainer.ALIGNMENT_CENTER
+	chips.add_theme_constant_override("separation", 8)
+	chips.add_child(boost_chip)
+
+	fest_chip = PanelContainer.new()
+	fest_chip.mouse_filter = Control.MOUSE_FILTER_STOP
+	fest_chip.add_theme_stylebox_override("panel", _sb(Color("ffe3ea"), 16, Color("f5a3b5"), 12))
+	var fh := HBoxContainer.new()
+	fh.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	fh.add_child(Icon.new("ribbon", 26))
+	fest_lbl = _label("", 20, Color("b04a64"))
+	fh.add_child(fest_lbl)
+	fest_chip.add_child(fh)
+	fest_chip.visible = false
+	fest_chip.gui_input.connect(func(e: InputEvent) -> void:
+		if (e is InputEventMouseButton and e.pressed) or (e is InputEventScreenTouch and e.pressed):
+			Audio.play("click", -4.0)
+			open_tab("goals"))
+	chips.add_child(fest_chip)
+	col.add_child(chips)
 
 	var spacer := Control.new()
 	spacer.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -832,9 +880,117 @@ func _build_land() -> void:
 
 
 const GOAL_ICONS := {"harvests": "crop:wheat", "automation": "bot", "land": "land", "crops": "crop:carrot",
-	"mastery": "bolt", "earned": "coin", "lucky": "clover", "rebirths": "cycle", "seeds": "seed"}
+	"mastery": "bolt", "earned": "coin", "lucky": "clover", "rebirths": "cycle", "seeds": "seed",
+	"prizes": "ribbon", "streak": "gift"}
+
+
+func _build_daily_card() -> void:
+	var r := _row("gift", "Daily Reward", "", C_PINK)
+	var btn: Button = r["btn"]
+	var title: Label = r["title"]
+	var desc: Label = r["desc"]
+	btn.pressed.connect(func() -> void:
+		var got := Game.claim_daily()
+		if got != "":
+			Audio.play("reward")
+			show_toast("Daily reward: " + got)
+		else:
+			Audio.play("error"))
+	refreshers.append(func() -> void:
+		var streak := Game.daily_next_streak()
+		var slot := Game.daily_slot(streak)
+		if Game.daily_available():
+			title.text = "Daily Reward  ·  Day %d" % (slot + 1)
+			desc.text = "%s. Come back every day: day 7 is the best." % Game.reward_text(Game.DAILY_REWARDS[slot])
+			btn.text = "Claim"
+			btn.disabled = false
+		else:
+			var nxt: Dictionary = Game.DAILY_REWARDS[Game.daily_slot(streak + 1)]
+			title.text = "Daily Reward  ·  %d-day streak" % maxi(streak, 1)
+			desc.text = "Claimed today. Tomorrow: %s." % Game.reward_text(nxt)
+			btn.text = "Tomorrow"
+			btn.disabled = true)
+
+
+func _build_festival_card() -> void:
+	var panel := PanelContainer.new()
+	panel.mouse_filter = Control.MOUSE_FILTER_PASS
+	panel.add_theme_stylebox_override("panel", _sb(Color("ffe9ee"), 20, Color("f5a3b5"), 16))
+	var vb := VBoxContainer.new()
+	vb.add_theme_constant_override("separation", 6)
+	panel.add_child(vb)
+	sheet_list.add_child(panel)
+	var hb := HBoxContainer.new()
+	hb.add_theme_constant_override("separation", 12)
+	vb.add_child(hb)
+	var active := Game.festival_active()
+	if active:
+		hb.add_child(CropIcon.new(Game.festival["crop"], Vector2(64, 54)))
+	else:
+		hb.add_child(Icon.new("ribbon", 54))
+	var tv := VBoxContainer.new()
+	tv.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	tv.add_theme_constant_override("separation", 2)
+	var title := _label("", 22, Color("b04a64"))
+	var desc := _label("", 16, C_SUB)
+	desc.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	tv.add_child(title)
+	tv.add_child(desc)
+	hb.add_child(tv)
+	if not active:
+		refreshers.append(func() -> void:
+			title.text = "Harvest Festival"
+			desc.text = "Next festival in %s. Every 4 hours, one crop sells for x2 for an hour, and harvesting it wins prizes." % Game.fmt_time(Game.next_festival_at() - Game.clock()))
+		return
+	var cid: String = Game.festival["crop"]
+	var cname: String = Game.crop(cid)["name"]
+	var bar := ProgressBar.new()
+	bar.custom_minimum_size = Vector2(0, 20)
+	bar.show_percentage = false
+	vb.add_child(bar)
+	var tiers: Array = []
+	for i in 3:
+		var tl := _label("", 17, C_TEXT)
+		tl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		vb.add_child(tl)
+		tiers.append(tl)
+	var swap: Button = null
+	if Game.unlocked.has(cid):
+		swap = _button("Plant %s everywhere" % cname, C_PINK, 20)
+		swap.custom_minimum_size = Vector2(0, 58)
+		swap.mouse_filter = Control.MOUSE_FILTER_PASS
+		swap.pressed.connect(func() -> void:
+			Game.selected_crop = cid
+			var n := Game.swap_all()
+			Audio.play("plant" if n > 0 else "error")
+			if n > 0:
+				show_toast("Planted %d %s plots" % [n, cname])
+			Game.state_changed.emit())
+		vb.add_child(swap)
+	refreshers.append(func() -> void:
+		if not Game.festival_active():
+			if sheet.visible and current_tab == "goals":
+				_rebuild_sheet.call_deferred()
+			return
+		var f: Dictionary = Game.festival
+		var won := int(f["won"])
+		var n := float(f["n"])
+		title.text = "%s Festival  ·  %s left" % [cname, Game.fmt_time(Game.festival_time_left())]
+		desc.text = "%s sells for x2. Harvest it to win prizes (harvests while you're away count too)." % cname
+		var goal: float = float(f["goals"][mini(won, 2)])
+		var prev: float = 0.0 if won == 0 else float(f["goals"][mini(won, 3) - 1])
+		bar.value = 100.0 if won >= 3 else clampf((n - prev) / maxf(goal - prev, 1.0) * 100.0, 0.0, 100.0)
+		for i in 3:
+			var mark := "Won" if i < won else "%s / %s" % [Game.fmt(minf(n, float(f["goals"][i]))), Game.fmt(float(f["goals"][i]))]
+			(tiers[i] as Label).text = "Prize %d  (%s):  %s" % [i + 1, mark, Game.reward_text(Game.FESTIVAL_PRIZES[i])]
+			(tiers[i] as Label).add_theme_color_override("font_color", C_GREEN.darkened(0.2) if i < won else C_TEXT)
+		if swap:
+			swap.visible = Game.plots_without(cid) > 0)
 
 func _build_goals() -> void:
+	_build_daily_card()
+	_build_festival_card()
+	_section("Goals")
 	var claimed := Game.goals_claimed.size()
 	_info_card([["%d of %d goals complete" % [claimed, Game.GOALS.size()], 22],
 		["Claimed goals give gems and a permanent income bonus that survives Rebirth. Current bonus: +%d%%." % int(round((Game.goal_mult() - 1.0) * 100.0)), 16, C_SUB]])
@@ -1138,6 +1294,72 @@ func _show_offline() -> void:
 	])
 
 
+## "42:10" style countdown for the festival chip.
+func _short_clock(secs: float) -> String:
+	var s := int(ceil(secs))
+	return "%d:%02d" % [s / 60, s % 60]
+
+
+func _show_daily() -> void:
+	if not Game.daily_available():
+		return
+	var streak := Game.daily_next_streak()
+	var today := Game.daily_slot(streak)
+	var body := "Day %d of 7. Log in every day for bigger rewards.\nMissing a day starts the streak over." % (today + 1)
+	var root := _modal("Daily Reward", body, [
+		["Claim: " + Game.reward_text(Game.DAILY_REWARDS[today]), _claim_daily_popup, C_PINK],
+	])
+	var vb: VBoxContainer = root.get_child(1).get_child(0).get_child(0)
+	var row := HBoxContainer.new()
+	row.alignment = BoxContainer.ALIGNMENT_CENTER
+	row.add_theme_constant_override("separation", 6)
+	for i in Game.DAILY_REWARDS.size():
+		row.add_child(_day_chip(i, today))
+	vb.add_child(row)
+	vb.move_child(row, 2)
+
+
+func _day_chip(i: int, today: int) -> Control:
+	var r: Dictionary = Game.DAILY_REWARDS[i]
+	var p := PanelContainer.new()
+	var col := Color("ffe3ea") if i == today else (Color("eef7e9") if i < today else C_CARD)
+	var edge := Color("f57f93") if i == today else C_LINE
+	p.add_theme_stylebox_override("panel", _sb(col, 14, edge, 6))
+	p.custom_minimum_size = Vector2(64, 0)
+	var v := VBoxContainer.new()
+	v.add_theme_constant_override("separation", 0)
+	p.add_child(v)
+	var d := _label("Day %d" % (i + 1), 15, C_SUB)
+	d.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	v.add_child(d)
+	var kind := "coin" if float(r["coins"]) > 0.0 else ("gem" if int(r["gems"]) > 0 else "bolt")
+	var ic := Icon.new(kind, 34)
+	ic.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	v.add_child(ic)
+	var amount := ""
+	if kind == "coin":
+		amount = Game.fmt(Game.reward_coins(r))
+	elif kind == "gem":
+		amount = str(int(r["gems"]))
+	else:
+		amount = "%dm" % int(r["boost"])
+	if i == 6:
+		amount = "%d+%dm" % [int(r["gems"]), int(r["boost"])]
+	var a := _label("Done" if i < today else amount, 15, C_TEXT)
+	a.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	v.add_child(a)
+	if i < today:
+		p.modulate = Color(1, 1, 1, 0.7)
+	return p
+
+
+func _claim_daily_popup() -> void:
+	var got := Game.claim_daily()
+	if got != "":
+		Audio.play("reward")
+		show_toast("Daily reward: " + got)
+
+
 func _watch_offline_ad(earned: float) -> void:
 	Monetization.show_rewarded_ad("offline", _offline_reward.bind(earned))
 
@@ -1202,10 +1424,16 @@ func _refresh() -> void:
 	gem_lbl.text = str(Game.gems)
 	gs_lbl.text = str(Game.golden_seeds)
 	gs_box.visible = Game.golden_seeds > 0 or Game.prestige_gain() > 0
-	var boost_left := Game.boost_until - Game.now()
+	var boost_left := Game.boost_until - Game.clock()
 	boost_chip.visible = boost_left > 0.0
 	if boost_left > 0.0:
 		boost_lbl.text = "2x Earnings  " + Game.fmt_time(boost_left)
+	fest_chip.visible = Game.festival_active()
+	if fest_chip.visible:
+		var f: Dictionary = Game.festival
+		var won := int(f["won"])
+		var prog := "All prizes won!" if won >= 3 else "%s/%s" % [Game.fmt(float(f["n"])), Game.fmt(float(f["goals"][won]))]
+		fest_lbl.text = "%s Festival  %s  ·  %s" % [Game.crop(f["crop"])["name"], _short_clock(Game.festival_time_left()), prog]
 
 	for id in seed_level_labels:
 		(seed_level_labels[id] as Label).text = "Lv %d  ·  %ss" % [Game.mastery_level(id), _short_time(Game.grow_time(id))]
@@ -1229,7 +1457,7 @@ func _refresh() -> void:
 			break
 	nav_dots["crops"].visible = crops_dot
 	nav_dots["farm"].visible = farm_dot
-	nav_dots["goals"].visible = Game.goals_ready() > 0
+	nav_dots["goals"].visible = Game.goals_ready() > 0 or Game.daily_available()
 	nav_dots["rebirth"].visible = perk_dot or Game.prestige_gain() >= maxi(1, Game.golden_seeds)
 	nav_dots["shop"].visible = Game.ad_cooldown_until <= Game.now()
 

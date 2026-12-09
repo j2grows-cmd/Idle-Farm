@@ -48,16 +48,26 @@ The game is built in layers, so there's always a next thing to buy, and the farm
    | Seed Catalog | Keep your unlocked crops |
    | Farm Manager | Buys Crop Mastery for you, so the farm levels itself |
 
-7. **Goals** (33 of them): harvests, automation, land, crops, Mastery, lifetime coins, lucky harvests, rebirths and seeds. Claiming one gives gems plus a permanent income bonus that lasts through rebirths.
+7. **Goals** (38 of them): harvests, automation, land, crops, Mastery, lifetime coins, lucky harvests, rebirths, seeds, login streaks and festival prizes. Claiming one gives gems plus a permanent income bonus that lasts through rebirths.
+8. **Daily rewards**: a 7-day login streak. A popup shows at launch, and the reward is also in the Goals tab.
+   - Days 1, 3 and 6 pay coins: 10, 30 and 60 minutes of your current income.
+   - Days 2 and 5 pay gems.
+   - Day 4 is a 2x boost, and day 7 is 40 gems plus a 1-hour boost.
+   - Missing a day restarts the streak at day 1.
+9. **Harvest Festivals**: every 4 hours (on the clock), a 1-hour festival features one of your unlocked crops.
+   - That crop sells for **x2**.
+   - Harvesting it fills three prize tiers: gems, then coins, then a boost.
+   - A pink chip under the coin bar shows the time left and your progress. The Goals tab has a "Plant it everywhere" button.
+   - Harvests made while the app is closed count too.
 
 Also:
 
 - **Offline earnings**: an automated farm keeps earning while the app is closed. The base limit is 2 hours, and the Silo and Long Nap raise it. You see a "Welcome back" popup when you return.
-- **Gems** (premium currency, 20 to start, also earned from goals): 2x earnings boost, instant harvest, sack of coins.
-- **Pacing** (from the balance simulator):
-   - An active player automates in a few minutes and first rebirths at about 15 to 20 minutes.
-   - The next few runs take about 10 minutes each, then get longer: about 45 minutes, then 1.5 hours, then 3+ hours.
-   - By then, Mastery milestones and perks are where most of the growth comes from.
+- **Gems** (premium currency, 20 to start, also earned from goals, daily rewards and festivals): 2x earnings boost, instant harvest, sack of coins.
+- **Pacing** (from the balance simulator, playing continuously):
+   - Sprinkler at about 7 minutes, Harvest Bot at about 1 hour, Auto-Replanter at about 1.5 hours.
+   - The first rebirth is at about 12.5 hours. Later runs take 10 to 14 hours each, and the number of seeds you earn doubles each time.
+   - Real players are offline part of that time, and offline earnings stop at the offline limit, so in practice the first rebirth takes about a day or two.
 
 ### Sound and music
 
@@ -180,11 +190,13 @@ All the numbers are at the top of `scripts/game.gd`:
 - `SEED_DIVISOR`, `SEED_BONUS`: lifetime coins per Golden Seed (cube root) and income per seed
 - `PERKS`: Seed Vault perks (cost in seeds, cost growth, max level)
 - `GOALS`: goal targets, gem rewards and permanent income bonuses
+- `DAILY_REWARDS`: the 7-day login cycle (coins are seconds of current income)
+- `FESTIVAL_PERIOD`, `FESTIVAL_DURATION`, `FESTIVAL_VALUE`, `FESTIVAL_TIERS`, `FESTIVAL_PRIZES`: festival schedule, price bonus, prize targets (share of the most harvests possible) and prizes
 
-After changing numbers, run the balance simulator. It plays greedily: it taps until the Harvest Bot is bought, then buys whatever is cheapest, rebirths when its seeds would double, and buys perks. It prints a timeline of milestones:
+After changing numbers, run the balance simulator. It plays greedily: it taps until the Harvest Bot is bought, then buys whatever is cheapest, rebirths when its seeds would double, and buys perks. It also claims daily rewards and plants each festival's crop. It runs on its own fake clock (`Game.time_override`), so festivals and boosts follow simulated time. It prints a timeline of milestones:
 
 ```bash
-godot --headless --path . -s tests/balance_sim.gd -- 4 3
+SIM_RUNS=1 godot --headless --path . -s tests/balance_sim.gd -- 16 1
 ```
 
-The arguments are simulated hours and taps per second. It takes about 5 seconds per simulated hour. Set `SIM_LIVE=1` to print events as they happen.
+The arguments are simulated hours and taps per second. It takes about 5 seconds per simulated hour. Set `SIM_LIVE=1` to print events as they happen, and `SIM_RUNS=1` to stop after the first rebirth.
